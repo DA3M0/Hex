@@ -1,0 +1,10 @@
+module const_demo
+target x86_64
+
+const BASE: u64 = 10
+const SCALE: u64 = BASE * 4
+
+entry func @main() -> i32 {
+    let value: u64 = BASE + SCALE
+    return value as i32
+}

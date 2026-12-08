@@ -20,6 +20,8 @@ impl Parser {
             target: "x86_64".to_string(),
             requires: Vec::new(),
             imports: Vec::new(),
+            globals: Vec::new(),
+            consts: Vec::new(),
             functions: Vec::new(),
         };
 
@@ -52,13 +54,21 @@ impl Parser {
                     program.imports.push(self.parse_qualified_name()?);
                     self.consume_newline();
                 }
-                "const" | "global" | "type" | "enum" | "alias" => {
+                "global" => {
+                    let global = self.parse_global()?;
+                    program.globals.push(global);
+                }
+                "const" => {
+                    let konst = self.parse_const(&program)?;
+                    program.consts.push(konst);
+                }
+                "type" | "enum" | "alias" => {
                     return Err(self.error_here(&format!(
                         "`{}` declarations are not supported by the V0 bootstrap compiler yet",
                         self.peek_text()
                     )));
                 }
-                "func" | "machine" | "entry" | "interrupt" | "export" | "extern" => {
+                "func" | "machine" | "entry" | "interrupt" | "export" | "extern" | "test" => {
                     let func = self.parse_function()?;
                     program.functions.push(func);
                 }
@@ -102,10 +112,102 @@ impl Parser {
         Ok(name)
     }
 
+    fn parse_const(&mut self, program: &Program) -> Result<Const, Error> {
+        self.expect_ident_text("const")?;
+        let name = self.expect_ident()?;
+        self.expect_punct(":")?;
+        let ty = self.parse_type()?;
+        self.expect_punct("=")?;
+        let expr = self.parse_expr(0)?;
+        self.consume_newline();
+
+        let value = self.eval_const_expr(&expr, program)?;
+        Ok(Const { name, ty, value })
+    }
+
+    fn eval_const_expr(&self, expr: &Expr, program: &Program) -> Result<i64, Error> {
+        match expr {
+            Expr::Int(value) => Ok(*value),
+            Expr::Bool(value) => Ok(if *value { 1 } else { 0 }),
+            Expr::Ident(name) => program
+                .consts
+                .iter()
+                .find(|konst| konst.name == *name)
+                .map(|konst| konst.value)
+                .ok_or_else(|| Error::new(format!("unknown constant `{name}`"))),
+            Expr::Unary { op, expr } => {
+                let value = self.eval_const_expr(expr, program)?;
+                match op.as_str() {
+                    "-" => Ok(-value),
+                    "!" => Ok(if value == 0 { 1 } else { 0 }),
+                    "~" => Ok(!value),
+                    _ => Err(self.error_here("unsupported unary constant expression")),
+                }
+            }
+            Expr::Binary { op, lhs, rhs } => {
+                let lhs = self.eval_const_expr(lhs, program)?;
+                let rhs = self.eval_const_expr(rhs, program)?;
+                match op.as_str() {
+                    "+" => Ok(lhs + rhs),
+                    "-" => Ok(lhs - rhs),
+                    "*" => Ok(lhs * rhs),
+                    "/" => {
+                        if rhs == 0 {
+                            Err(self.error_here("division by zero in constant expression"))
+                        } else {
+                            Ok(lhs / rhs)
+                        }
+                    }
+                    "%" => {
+                        if rhs == 0 {
+                            Err(self.error_here("remainder by zero in constant expression"))
+                        } else {
+                            Ok(lhs % rhs)
+                        }
+                    }
+                    "&" => Ok(lhs & rhs),
+                    "|" => Ok(lhs | rhs),
+                    "^" => Ok(lhs ^ rhs),
+                    "<<" => Ok(lhs << rhs),
+                    ">>" => Ok(lhs >> rhs),
+                    "==" => Ok(if lhs == rhs { 1 } else { 0 }),
+                    "!=" => Ok(if lhs != rhs { 1 } else { 0 }),
+                    "<" => Ok(if lhs < rhs { 1 } else { 0 }),
+                    "<=" => Ok(if lhs <= rhs { 1 } else { 0 }),
+                    ">" => Ok(if lhs > rhs { 1 } else { 0 }),
+                    ">=" => Ok(if lhs >= rhs { 1 } else { 0 }),
+                    "and" => Ok(if lhs != 0 && rhs != 0 { 1 } else { 0 }),
+                    "or" => Ok(if lhs != 0 || rhs != 0 { 1 } else { 0 }),
+                    _ => Err(self.error_here("unsupported binary constant expression")),
+                }
+            }
+            _ => Err(self.error_here("unsupported constant expression")),
+        }
+    }
+
+    fn parse_global(&mut self) -> Result<Global, Error> {
+        self.expect_ident_text("global")?;
+        let name = self.expect_ident()?;
+        self.expect_punct(":")?;
+        let ty = self.parse_type()?;
+        self.expect_punct("=")?;
+
+        let init = if matches!(self.peek_text().as_str(), "zero" | "undefined") {
+            self.advance();
+            GlobalInit::Zero
+        } else {
+            GlobalInit::Expr(self.parse_expr(0)?)
+        };
+
+        self.consume_newline();
+        Ok(Global { name, ty, init })
+    }
+
     fn parse_function(&mut self) -> Result<Function, Error> {
         let mut is_entry = false;
         let mut is_machine = false;
         let mut is_interrupt = false;
+        let mut is_test = false;
 
         loop {
             match self.peek_text().as_str() {
@@ -119,6 +221,10 @@ impl Parser {
                 }
                 "interrupt" => {
                     is_interrupt = true;
+                    self.advance();
+                }
+                "test" => {
+                    is_test = true;
                     self.advance();
                 }
                 "export" | "extern" => {
@@ -160,6 +266,7 @@ impl Parser {
             is_machine,
             is_entry,
             is_interrupt,
+            is_test,
             cc,
             body,
         })
@@ -484,6 +591,21 @@ impl Parser {
                 let body = self.parse_block_stmts()?;
                 Ok(Stmt::Loop { body })
             }
+            "for" => {
+                self.advance();
+                let name = self.expect_ident()?;
+                self.expect_ident_text("in")?;
+                let start = self.parse_expr(0)?;
+                let inclusive = match self.peek_text().as_str() {
+                    ".." => false,
+                    "..=" => true,
+                    _ => return Err(self.error_here("expected range in `for` loop")),
+                };
+                self.advance();
+                let end = self.parse_expr(0)?;
+                let body = self.parse_block_stmts()?;
+                Ok(Stmt::For { name, start, end, inclusive, body })
+            }
             "break" => {
                 self.advance();
                 Ok(Stmt::Break)
@@ -575,7 +697,21 @@ impl Parser {
                 TokenKind::Punct(p) if p == "." => {
                     self.advance();
                     let name = self.expect_ident()?;
-                    expr = Expr::Field { base: Box::new(expr), name };
+                    if self.check_punct("(") {
+                        let args = self.parse_expr_args()?;
+                        let base_name = match expr {
+                            Expr::Ident(base) => base,
+                            Expr::Symbol(base) => base,
+                            _ => return Err(self.error_here("method calls are not supported yet")),
+                        };
+                        expr = Expr::Call {
+                            name: format!("{base_name}.{name}"),
+                            args,
+                            explicit_symbol: false,
+                        };
+                    } else {
+                        expr = Expr::Field { base: Box::new(expr), name };
+                    }
                 }
                 TokenKind::Punct(p) if p == "[" => {
                     self.advance();

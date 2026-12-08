@@ -5,11 +5,37 @@ use crate::error::Error;
 use crate::mir::{Block, Function as MirFunction, Inst, Module, Operand, Param};
 
 pub fn lower(program: &Program) -> Result<Module, Error> {
+    let globals = program
+        .globals
+        .iter()
+        .map(|global| {
+            let width = global.ty.width();
+            let bytes = match &global.init {
+                crate::ast::GlobalInit::Zero => vec![0u8; width],
+                crate::ast::GlobalInit::Expr(expr) => match expr {
+                    Expr::Int(value) => encode_int(*value, width),
+                    _ => {
+                        return Err(Error::new(format!(
+                            "global `{}` currently supports only integer or zero initializers",
+                            global.name
+                        )))
+                    }
+                },
+            };
+
+            Ok(crate::mir::Global {
+                name: global.name.clone(),
+                ty: global.ty.clone(),
+                init: bytes,
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+
     let mut functions = Vec::new();
     let mut entry = None;
 
     for func in &program.functions {
-        let mir_func = lower_function(func)?;
+        let mir_func = lower_function(func, &globals, &program.consts)?;
         if func.is_entry {
             if entry.is_none() {
                 entry = Some(mir_func.name.clone());
@@ -24,15 +50,38 @@ pub fn lower(program: &Program) -> Result<Module, Error> {
         }
     }
 
+    let tests = program
+        .functions
+        .iter()
+        .filter(|function| function.is_test)
+        .map(|function| function.name.clone())
+        .collect();
+
     Ok(Module {
         name: program.module.clone(),
         target: program.target.clone(),
+        globals,
         functions,
+        tests,
         entry,
     })
 }
 
-fn lower_function(func: &Function) -> Result<MirFunction, Error> {
+fn encode_int(value: i64, width: usize) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(width);
+    let raw = value.to_le_bytes();
+    bytes.extend_from_slice(&raw[..width.min(raw.len())]);
+    while bytes.len() < width {
+        bytes.push(if value < 0 { 0xff } else { 0 });
+    }
+    bytes
+}
+
+fn lower_function(
+    func: &Function,
+    globals: &[crate::mir::Global],
+    consts: &[crate::ast::Const],
+) -> Result<MirFunction, Error> {
     match &func.body {
         FunctionBody::Machine(blocks) => {
             let blocks = blocks
@@ -76,7 +125,7 @@ fn lower_function(func: &Function) -> Result<MirFunction, Error> {
                 is_entry: func.is_entry,
             })
         }
-        FunctionBody::Normal(stmts) => lower_normal_function(func, stmts),
+        FunctionBody::Normal(stmts) => lower_normal_function(func, stmts, globals, consts),
     }
 }
 
@@ -99,17 +148,29 @@ struct NormalLowerer {
     blocks: Vec<Block>,
     current: usize,
     locals: HashMap<String, String>,
+    globals: std::collections::HashSet<String>,
+    consts: HashMap<String, i64>,
     next_temp: usize,
     next_block: usize,
     loops: Vec<(String, String)>,
 }
 
 impl NormalLowerer {
-    fn new(func: &Function) -> Self {
+    fn new(func: &Function, globals: &[crate::mir::Global], consts: &[crate::ast::Const]) -> Self {
         let mut locals = HashMap::new();
         for param in &func.params {
             locals.insert(param.name.clone(), param.name.clone());
         }
+
+        let globals = globals
+            .iter()
+            .map(|global| global.name.clone())
+            .collect();
+
+        let consts = consts
+            .iter()
+            .map(|konst| (konst.name.clone(), konst.value))
+            .collect();
 
         let entry = Block {
             label: "entry".to_string(),
@@ -121,6 +182,8 @@ impl NormalLowerer {
             blocks: vec![entry],
             current: 0,
             locals,
+            globals,
+            consts,
             next_temp: 0,
             next_block: 0,
             loops: Vec::new(),
@@ -192,9 +255,25 @@ impl NormalLowerer {
                 );
                 Ok(temp)
             }
-            Expr::Ident(name) => self.locals.get(name).cloned().ok_or_else(|| {
-                Error::new(format!("unknown local `{name}`"))
-            }),
+            Expr::Ident(name) => {
+                if let Some(local) = self.locals.get(name).cloned() {
+                    Ok(local)
+                } else if self.globals.contains(name) {
+                    let temp = self.fresh_temp();
+                    self.emit(
+                        "load_global",
+                        Some(temp.clone()),
+                        vec![Operand::Symbol(name.clone())],
+                    );
+                    Ok(temp)
+                } else if let Some(value) = self.consts.get(name).copied() {
+                    let temp = self.fresh_temp();
+                    self.emit("const", Some(temp.clone()), vec![Operand::Int(value)]);
+                    Ok(temp)
+                } else {
+                    Err(Error::new(format!("unknown local `{name}`")))
+                }
+            }
             Expr::Symbol(_) => Err(Error::new("symbol expressions are not supported yet")),
             Expr::Str(_) => Err(Error::new("string expressions are not supported yet")),
             Expr::Unary { op, expr } => {
@@ -266,6 +345,25 @@ impl NormalLowerer {
                 Ok(result)
             }
             Expr::Call { name, args, explicit_symbol } => {
+                if name == "io.println" {
+                    let text = match args.len() {
+                        0 => String::new(),
+                        1 => match args.first() {
+                            Some(Expr::Str(text)) => text.clone(),
+                            Some(_) => {
+                                return Err(Error::new("io.println currently only supports string literals"))
+                            }
+                            None => String::new(),
+                        },
+                        _ => return Err(Error::new("io.println takes at most one string argument")),
+                    };
+
+                    self.emit("print_str", None, vec![Operand::Str(text)]);
+                    let result = self.fresh_temp();
+                    self.emit("const", Some(result.clone()), vec![Operand::Int(0)]);
+                    return Ok(result);
+                }
+
                 let mut operands = Vec::new();
                 operands.push(Operand::Symbol(name.clone()));
 
@@ -397,6 +495,78 @@ impl NormalLowerer {
                 self.set_current(end_index);
                 Ok(())
             }
+            Stmt::For { name, start, end, inclusive, body } => {
+                let start_value = self.eval_expr(start)?;
+                let end_value = self.eval_expr(end)?;
+                let end_temp = self.fresh_temp();
+                self.emit("copy", Some(end_temp.clone()), vec![Operand::Reg(end_value)]);
+
+                if !self.locals.contains_key(name) {
+                    self.locals.insert(name.clone(), name.clone());
+                }
+                let loop_var = self.locals[name].clone();
+                self.emit("copy", Some(loop_var.clone()), vec![Operand::Reg(start_value)]);
+
+                let cond_label = self.fresh_block("for_cond");
+                let body_label = self.fresh_block("for_body");
+                let step_label = self.fresh_block("for_step");
+                let end_label = self.fresh_block("for_end");
+
+                if !self.last_is_terminator() {
+                    self.emit("br", None, vec![Operand::Label(cond_label.clone())]);
+                }
+
+                let cond_index = self.block_index(&cond_label);
+                self.set_current(cond_index);
+                let cond_value = self.fresh_temp();
+                self.emit(
+                    if *inclusive { "le" } else { "lt" },
+                    Some(cond_value.clone()),
+                    vec![Operand::Reg(loop_var.clone()), Operand::Reg(end_temp.clone())],
+                );
+                self.emit(
+                    "br_if",
+                    None,
+                    vec![
+                        Operand::Reg(cond_value),
+                        Operand::Label(body_label.clone()),
+                        Operand::Label(end_label.clone()),
+                    ],
+                );
+
+                let body_index = self.block_index(&body_label);
+                self.set_current(body_index);
+                self.loops.push((end_label.clone(), step_label.clone()));
+                for stmt in body {
+                    self.lower_stmt(stmt)?;
+                }
+                self.loops.pop();
+
+                if !self.last_is_terminator() {
+                    self.emit("br", None, vec![Operand::Label(step_label.clone())]);
+                }
+
+                let step_index = self.block_index(&step_label);
+                self.set_current(step_index);
+                let one = self.fresh_temp();
+                self.emit("const", Some(one.clone()), vec![Operand::Int(1)]);
+                let next_value = self.fresh_temp();
+                self.emit(
+                    "add",
+                    Some(next_value.clone()),
+                    vec![Operand::Reg(loop_var.clone()), Operand::Reg(one)],
+                );
+                self.emit(
+                    "copy",
+                    Some(loop_var.clone()),
+                    vec![Operand::Reg(next_value)],
+                );
+                self.emit("br", None, vec![Operand::Label(cond_label.clone())]);
+
+                let end_index = self.block_index(&end_label);
+                self.set_current(end_index);
+                Ok(())
+            }
             Stmt::Loop { body } => {
                 let body_label = self.fresh_block("loop_body");
                 let end_label = self.fresh_block("loop_end");
@@ -437,11 +607,19 @@ impl NormalLowerer {
                 match target {
                     Expr::Ident(name) => {
                         let value = self.eval_expr(value)?;
-                        if !self.locals.contains_key(name) {
-                            self.locals.insert(name.clone(), name.clone());
+                        if self.globals.contains(name) && !self.locals.contains_key(name) {
+                            self.emit(
+                                "store_global",
+                                None,
+                                vec![Operand::Symbol(name.clone()), Operand::Reg(value)],
+                            );
+                        } else {
+                            if !self.locals.contains_key(name) {
+                                self.locals.insert(name.clone(), name.clone());
+                            }
+                            let dest = self.locals[name].clone();
+                            self.emit("copy", Some(dest), vec![Operand::Reg(value)]);
                         }
-                        let dest = self.locals[name].clone();
-                        self.emit("copy", Some(dest), vec![Operand::Reg(value)]);
                         Ok(())
                     }
                     _ => Err(Error::new("only simple variable assignment is supported yet")),
@@ -455,8 +633,13 @@ impl NormalLowerer {
     }
 }
 
-fn lower_normal_function(func: &Function, stmts: &[Stmt]) -> Result<MirFunction, Error> {
-    let mut lowerer = NormalLowerer::new(func);
+fn lower_normal_function(
+    func: &Function,
+    stmts: &[Stmt],
+    globals: &[crate::mir::Global],
+    consts: &[crate::ast::Const],
+) -> Result<MirFunction, Error> {
+    let mut lowerer = NormalLowerer::new(func, globals, consts);
 
     for stmt in stmts {
         lowerer.lower_stmt(stmt)?;

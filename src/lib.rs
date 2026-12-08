@@ -1,8 +1,10 @@
 pub mod ast;
+pub mod checker;
 pub mod codegen_x86;
 pub mod compiler;
 pub mod elf;
 pub mod error;
+pub mod ir;
 pub mod lexer;
 pub mod lower;
 pub mod mir;

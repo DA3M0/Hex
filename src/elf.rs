@@ -39,7 +39,7 @@ pub fn emit_executable(code: &[u8], entry_offset: usize) -> Result<Vec<u8>, Erro
     // Program header
     let mut phdr = Vec::new();
     phdr.extend_from_slice(&1u32.to_le_bytes()); // PT_LOAD
-    phdr.extend_from_slice(&5u32.to_le_bytes()); // R + X
+    phdr.extend_from_slice(&7u32.to_le_bytes()); // R + W + X
     phdr.extend_from_slice(&0u64.to_le_bytes()); // offset
     phdr.extend_from_slice(&IMAGE_BASE.to_le_bytes());
     phdr.extend_from_slice(&IMAGE_BASE.to_le_bytes());

@@ -1,0 +1,9 @@
+module hello
+target x86_64
+
+import io
+
+entry func @main() -> i32 {
+    io.println("Hello, World!")
+    return 0
+}

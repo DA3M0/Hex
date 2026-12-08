@@ -4,6 +4,7 @@ use crate::error::Error;
 use crate::mir::{Function, Inst, Module, Operand};
 
 const ARG_REGS: [&str; 6] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
+const CODE_BASE: u64 = 0x400000 + 120;
 
 pub fn compile(module: &Module) -> Result<Vec<u8>, Error> {
     let mut codegen = Codegen::new();
@@ -47,6 +48,13 @@ struct Codegen {
     code: Vec<u8>,
     labels: HashMap<String, usize>,
     fixups: Vec<Fixup>,
+    strings: Vec<Vec<u8>>,
+    string_offsets: Vec<usize>,
+    string_fixups: Vec<(usize, usize)>,
+    globals: Vec<Vec<u8>>,
+    global_offsets: Vec<usize>,
+    global_index: HashMap<String, usize>,
+    global_fixups: Vec<(usize, String)>,
 }
 
 struct Fixup {
@@ -65,10 +73,24 @@ impl Codegen {
             code: Vec::new(),
             labels: HashMap::new(),
             fixups: Vec::new(),
+            strings: Vec::new(),
+            string_offsets: Vec::new(),
+            string_fixups: Vec::new(),
+            globals: Vec::new(),
+            global_offsets: Vec::new(),
+            global_index: HashMap::new(),
+            global_fixups: Vec::new(),
         }
     }
 
     fn compile_module(&mut self, module: &Module) -> Result<(), Error> {
+        for global in &module.globals {
+            let index = self.globals.len();
+            self.global_index
+                .insert(global.name.clone(), index);
+            self.globals.push(global.init.clone());
+        }
+
         for function in &module.functions {
             self.compile_function(function)?;
         }
@@ -269,6 +291,54 @@ impl Codegen {
             "load" | "store" | "offset" => {
                 self.compile_memory_inst(inst, slots)?;
             }
+            "load_global" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("load_global requires destination"))?;
+                let name = match inst.operands.first() {
+                    Some(Operand::Symbol(name)) => name.clone(),
+                    _ => return Err(Error::new("load_global requires global symbol")),
+                };
+
+                self.emit_global_address("rax", &name);
+                self.emit_mov_reg_mem("rax", "rax", 0);
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "store_global" => {
+                let name = match inst.operands.first() {
+                    Some(Operand::Symbol(name)) => name.clone(),
+                    _ => return Err(Error::new("store_global requires global symbol")),
+                };
+                let value = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("store_global requires value"))?;
+
+                self.emit_global_address("rax", &name);
+                self.load_operand(value, "rcx", slots)?;
+                self.emit_mov_mem_reg("rax", 0, "rcx");
+            }
+            "print_str" => {
+                let text = match inst.operands.first() {
+                    Some(Operand::Str(text)) => text.clone(),
+                    _ => return Err(Error::new("print_str requires a string operand")),
+                };
+
+                let bytes = {
+                    let mut bytes = text.clone().into_bytes();
+                    bytes.push(b'\n');
+                    bytes
+                };
+
+                let index = self.intern_string(bytes);
+                self.emit_mov_reg_imm64("rdi", 1);
+                self.emit_mov_reg_imm64_abs("rsi", index);
+                self.emit_mov_reg_imm64("rdx", self.strings[index].len() as i64);
+                self.emit_mov_reg_imm64("rax", 1);
+                self.emit_syscall();
+            }
             "trap" | "unreachable" => {
                 self.emit_bytes(&[0x0f, 0x0b]);
             }
@@ -403,6 +473,9 @@ impl Codegen {
             }
             Operand::KeywordInt(_, _) => {
                 return Err(Error::new("keyword-int operands are not supported here"))
+            }
+            Operand::Str(_) => {
+                return Err(Error::new("string operands are not supported in expressions yet"))
             }
         }
         Ok(())
@@ -738,7 +811,73 @@ impl Codegen {
         self.emit_bytes(&[0x0f, 0x05]);
     }
 
+    fn intern_string(&mut self, bytes: Vec<u8>) -> usize {
+        if let Some(index) = self.strings.iter().position(|item| item == &bytes) {
+            return index;
+        }
+        self.strings.push(bytes);
+        self.strings.len() - 1
+    }
+
+    fn emit_mov_reg_imm64_abs(&mut self, reg: &str, string_index: usize) {
+        let code = reg_code(reg);
+        self.emit_rex(true, false, false, code >= 8);
+        self.emit_bytes(&[0xb8 + (code & 7)]);
+        self.string_fixups.push((self.code.len(), string_index));
+        self.emit_bytes(&0u64.to_le_bytes());
+    }
+
+    fn emit_global_address(&mut self, reg: &str, name: &str) {
+        let code = reg_code(reg);
+        self.emit_rex(true, false, false, code >= 8);
+        self.emit_bytes(&[0xb8 + (code & 7)]);
+        self.global_fixups
+            .push((self.code.len(), name.to_string()));
+        self.emit_bytes(&0u64.to_le_bytes());
+    }
+
     fn finish(mut self) -> Result<Vec<u8>, Error> {
+        let string_base = CODE_BASE + self.code.len() as u64;
+        let mut offset = 0usize;
+        for bytes in self.strings.drain(..) {
+            self.string_offsets.push(offset);
+            offset += bytes.len();
+            self.code.extend_from_slice(&bytes);
+        }
+
+        for (at, index) in self.string_fixups.drain(..) {
+            let address = string_base
+                + self
+                    .string_offsets
+                    .get(index)
+                    .copied()
+                    .unwrap_or(0) as u64;
+            self.code[at..at + 8].copy_from_slice(&address.to_le_bytes());
+        }
+
+        let global_base = CODE_BASE + self.code.len() as u64;
+        let mut global_offset = 0usize;
+        for bytes in self.globals.drain(..) {
+            self.global_offsets.push(global_offset);
+            global_offset += bytes.len();
+            self.code.extend_from_slice(&bytes);
+        }
+
+        for (at, name) in self.global_fixups.drain(..) {
+            let index = self
+                .global_index
+                .get(&name)
+                .copied()
+                .ok_or_else(|| Error::new(format!("unknown global `{name}`")))?;
+            let address = global_base
+                + self
+                    .global_offsets
+                    .get(index)
+                    .copied()
+                    .unwrap_or(0) as u64;
+            self.code[at..at + 8].copy_from_slice(&address.to_le_bytes());
+        }
+
         for fixup in self.fixups.drain(..) {
             let target = *self
                 .labels

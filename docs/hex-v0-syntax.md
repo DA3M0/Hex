@@ -770,6 +770,37 @@ entry func @_start() -> never {
 
 裸机入口的入口寄存器、栈、启动信息和内存布局由 Hex Bare ABI 另行规定。入口不返回操作系统，因为裸机环境不存在宿主进程。
 
+## 13.3 测试函数
+
+```text
+module tests
+target x86_64
+
+func @add(a: u64, b: u64) -> u64 {
+    return a + b
+}
+
+test func @add_works() -> bool {
+    return add(1, 2) == 3
+}
+
+test func @sub_works() -> bool {
+    return add(5, 3) - 3 == 5
+}
+```
+
+`test func` 用于声明测试函数。测试函数通常没有参数，并返回 `bool`。
+
+`hex test file.hex` 会：
+
+1. 编译所有 `test func`。
+2. 生成一个临时测试入口。
+3. 依次调用每个测试函数。
+4. 全部通过时退出码为 `0`。
+5. 任意测试失败时退出码非 `0`。
+
+`hex ir file.hex` 会打印 lowering 后的 Hex MIR，用于检查控制流、指令序列和全局布局。
+
 ## 14. V0 混合示例
 
 以下示例与 `examples/v0_device_demo.hex` 保持一致：

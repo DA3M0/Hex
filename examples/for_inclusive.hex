@@ -1,0 +1,12 @@
+module for_inclusive
+target x86_64
+
+entry func @main() -> i32 {
+    let sum: u64 = 0
+
+    for i in 0..=5 {
+        sum = sum + i
+    }
+
+    return sum as i32
+}

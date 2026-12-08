@@ -34,7 +34,29 @@ pub struct Program {
     pub target: String,
     pub requires: Vec<String>,
     pub imports: Vec<String>,
+    pub consts: Vec<Const>,
+    pub globals: Vec<Global>,
     pub functions: Vec<Function>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Const {
+    pub name: String,
+    pub ty: Type,
+    pub value: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct Global {
+    pub name: String,
+    pub ty: Type,
+    pub init: GlobalInit,
+}
+
+#[derive(Debug, Clone)]
+pub enum GlobalInit {
+    Expr(Expr),
+    Zero,
 }
 
 #[derive(Debug, Clone)]
@@ -45,6 +67,7 @@ pub struct Function {
     pub is_machine: bool,
     pub is_entry: bool,
     pub is_interrupt: bool,
+    pub is_test: bool,
     pub cc: Option<String>,
     pub body: FunctionBody,
 }
@@ -106,6 +129,13 @@ pub enum Stmt {
     },
     While {
         cond: Expr,
+        body: Vec<Stmt>,
+    },
+    For {
+        name: String,
+        start: Expr,
+        end: Expr,
+        inclusive: bool,
         body: Vec<Stmt>,
     },
     Loop {

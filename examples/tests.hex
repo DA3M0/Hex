@@ -1,0 +1,14 @@
+module tests
+target x86_64
+
+func @add(a: u64, b: u64) -> u64 {
+    return a + b
+}
+
+test func @add_works() -> bool {
+    return add(1, 2) == 3
+}
+
+test func @sub_works() -> bool {
+    return add(5, 3) - 3 == 5
+}

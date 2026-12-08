@@ -4,8 +4,17 @@ use crate::ast::Type;
 pub struct Module {
     pub name: String,
     pub target: String,
+    pub globals: Vec<Global>,
     pub functions: Vec<Function>,
+    pub tests: Vec<String>,
     pub entry: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Global {
+    pub name: String,
+    pub ty: crate::ast::Type,
+    pub init: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
@@ -50,4 +59,5 @@ pub enum Operand {
     LabelWithArgs(String, Vec<Operand>),
     Keyword(String),
     KeywordInt(String, i64),
+    Str(String),
 }

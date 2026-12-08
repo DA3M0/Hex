@@ -1,0 +1,12 @@
+module global_counter
+target x86_64
+
+global counter: u64 = 0
+
+entry func @main() -> i32 {
+    for i in 0..10 {
+        counter = counter + i
+    }
+
+    return counter as i32
+}

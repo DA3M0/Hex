@@ -46,6 +46,7 @@ Hex 整体不提供 `asm`、汇编字符串、外部汇编器语法或内联汇�
 | `enum` | V0 | 声明枚举类型 | `enum State {...}` |
 | `func` | V0 | 声明普通函数 | `func @add...` |
 | `entry` | V0 | 将普通函数标记为程序入口 | `entry func @main...` |
+| `test` | V0 | 将函数标记为测试函数 | `test func @add_works...` |
 | `let` | V0 | 声明局部变量 | `let total: u64 = 0` |
 | `as` | V0 | 显式类型转换 | `value as u32` |
 | `mut` | V0 | 构成可变引用或可变指针类型 | `&mut u64` |
@@ -293,6 +294,7 @@ mmio[u32]    // 内存映射设备地址
 | 类别 | 关键字 |
 |---|---|
 | 高级抽象 | `trait` `impl` `self` `Self` `where` |
+| 测试扩展 | `assert` `expect` |
 | 异步 | `async` `await` |
 | 宏与元编程 | `macro` `derive` |
 | 作用域清理 | `defer` |
