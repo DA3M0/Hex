@@ -1,0 +1,31 @@
+module control_flow
+target x86_64
+
+entry func @main() -> i32 {
+    let a: u64 = 6
+    let b: u64 = 7
+    let product: u64 = mul(a, b)
+    let total: u64 = sum_to(product)
+
+    if total > 100 {
+        return 1
+    }
+
+    return total as i32
+}
+
+func @mul(a: u64, b: u64) -> u64 {
+    return a * b
+}
+
+func @sum_to(n: u64) -> u64 {
+    let sum: u64 = 0
+    let i: u64 = 1
+
+    while i <= n {
+        sum = sum + i
+        i = i + 1
+    }
+
+    return sum
+}

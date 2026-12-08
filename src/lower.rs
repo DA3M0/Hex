@@ -1,0 +1,480 @@
+use std::collections::HashMap;
+
+use crate::ast::{Expr, Function, FunctionBody, MachineOperand, Program, Stmt};
+use crate::error::Error;
+use crate::mir::{Block, Function as MirFunction, Inst, Module, Operand, Param};
+
+pub fn lower(program: &Program) -> Result<Module, Error> {
+    let mut functions = Vec::new();
+    let mut entry = None;
+
+    for func in &program.functions {
+        let mir_func = lower_function(func)?;
+        if func.is_entry {
+            if entry.is_none() {
+                entry = Some(mir_func.name.clone());
+            }
+        }
+        functions.push(mir_func);
+    }
+
+    if entry.is_none() {
+        if let Some(func) = functions.iter().find(|f| f.name == "_start") {
+            entry = Some(func.name.clone());
+        }
+    }
+
+    Ok(Module {
+        name: program.module.clone(),
+        target: program.target.clone(),
+        functions,
+        entry,
+    })
+}
+
+fn lower_function(func: &Function) -> Result<MirFunction, Error> {
+    match &func.body {
+        FunctionBody::Machine(blocks) => {
+            let blocks = blocks
+                .iter()
+                .map(|block| Block {
+                    label: block.label.clone(),
+                    params: block
+                        .params
+                        .iter()
+                        .map(|p| Param { name: p.name.clone(), ty: p.ty.clone() })
+                        .collect(),
+                    insts: block
+                        .insts
+                        .iter()
+                        .map(|inst| Inst {
+                            op: inst.op.clone(),
+                            dest: inst.dest.clone(),
+                            operands: inst
+                                .operands
+                                .iter()
+                                .map(lower_operand)
+                                .collect(),
+                            modifiers: inst.modifiers.clone(),
+                            align: inst.align,
+                            scale: inst.scale,
+                            locality: inst.locality,
+                        })
+                        .collect(),
+                })
+                .collect();
+
+            Ok(MirFunction {
+                name: func.name.clone(),
+                params: func
+                    .params
+                    .iter()
+                    .map(|p| Param { name: p.name.clone(), ty: p.ty.clone() })
+                    .collect(),
+                ret: func.ret.clone(),
+                blocks,
+                is_entry: func.is_entry,
+            })
+        }
+        FunctionBody::Normal(stmts) => lower_normal_function(func, stmts),
+    }
+}
+
+fn lower_operand(operand: &MachineOperand) -> Operand {
+    match operand {
+        MachineOperand::Reg(name) => Operand::Reg(name.clone()),
+        MachineOperand::Int(value) => Operand::Int(*value),
+        MachineOperand::Symbol(name) => Operand::Symbol(name.clone()),
+        MachineOperand::Label(name) => Operand::Label(name.clone()),
+        MachineOperand::LabelWithArgs(name, args) => Operand::LabelWithArgs(
+            name.clone(),
+            args.iter().map(lower_operand).collect(),
+        ),
+        MachineOperand::Keyword(name) => Operand::Keyword(name.clone()),
+        MachineOperand::KeywordInt(name, value) => Operand::KeywordInt(name.clone(), *value),
+    }
+}
+
+struct NormalLowerer {
+    blocks: Vec<Block>,
+    current: usize,
+    locals: HashMap<String, String>,
+    next_temp: usize,
+    next_block: usize,
+    loops: Vec<(String, String)>,
+}
+
+impl NormalLowerer {
+    fn new(func: &Function) -> Self {
+        let mut locals = HashMap::new();
+        for param in &func.params {
+            locals.insert(param.name.clone(), param.name.clone());
+        }
+
+        let entry = Block {
+            label: "entry".to_string(),
+            params: Vec::new(),
+            insts: Vec::new(),
+        };
+
+        Self {
+            blocks: vec![entry],
+            current: 0,
+            locals,
+            next_temp: 0,
+            next_block: 0,
+            loops: Vec::new(),
+        }
+    }
+
+    fn fresh_temp(&mut self) -> String {
+        let name = format!("__tmp{}", self.next_temp);
+        self.next_temp += 1;
+        name
+    }
+
+    fn fresh_block(&mut self, hint: &str) -> String {
+        let name = format!("{}{}", hint, self.next_block);
+        self.next_block += 1;
+        name
+    }
+
+    fn block_index(&mut self, label: &str) -> usize {
+        if let Some(pos) = self.blocks.iter().position(|b| b.label == label) {
+            return pos;
+        }
+
+        self.blocks.push(Block {
+            label: label.to_string(),
+            params: Vec::new(),
+            insts: Vec::new(),
+        });
+        self.blocks.len() - 1
+    }
+
+    fn set_current(&mut self, index: usize) {
+        self.current = index;
+    }
+
+    fn emit(&mut self, op: &str, dest: Option<String>, operands: Vec<Operand>) {
+        self.blocks[self.current].insts.push(Inst {
+            op: op.to_string(),
+            dest,
+            operands,
+            modifiers: Vec::new(),
+            align: None,
+            scale: None,
+            locality: None,
+        });
+    }
+
+    fn last_is_terminator(&self) -> bool {
+        self.blocks[self.current]
+            .insts
+            .last()
+            .map(|inst| matches!(inst.op.as_str(), "ret" | "br" | "br_if" | "trap" | "unreachable"))
+            .unwrap_or(false)
+    }
+
+    fn eval_expr(&mut self, expr: &Expr) -> Result<String, Error> {
+        match expr {
+            Expr::Int(value) => {
+                let temp = self.fresh_temp();
+                self.emit("const", Some(temp.clone()), vec![Operand::Int(*value)]);
+                Ok(temp)
+            }
+            Expr::Bool(value) => {
+                let temp = self.fresh_temp();
+                self.emit(
+                    "const",
+                    Some(temp.clone()),
+                    vec![Operand::Int(if *value { 1 } else { 0 })],
+                );
+                Ok(temp)
+            }
+            Expr::Ident(name) => self.locals.get(name).cloned().ok_or_else(|| {
+                Error::new(format!("unknown local `{name}`"))
+            }),
+            Expr::Symbol(_) => Err(Error::new("symbol expressions are not supported yet")),
+            Expr::Str(_) => Err(Error::new("string expressions are not supported yet")),
+            Expr::Unary { op, expr } => {
+                let value = self.eval_expr(expr)?;
+                let result = self.fresh_temp();
+
+                match op.as_str() {
+                    "-" => {
+                        let zero = self.fresh_temp();
+                        self.emit("const", Some(zero.clone()), vec![Operand::Int(0)]);
+                        self.emit(
+                            "sub",
+                            Some(result.clone()),
+                            vec![Operand::Reg(zero), Operand::Reg(value)],
+                        );
+                    }
+                    "!" => {
+                        let zero = self.fresh_temp();
+                        self.emit("const", Some(zero.clone()), vec![Operand::Int(0)]);
+                        self.emit(
+                            "eq",
+                            Some(result.clone()),
+                            vec![Operand::Reg(value), Operand::Reg(zero)],
+                        );
+                    }
+                    "~" => {
+                        let ones = self.fresh_temp();
+                        self.emit("const", Some(ones.clone()), vec![Operand::Int(-1)]);
+                        self.emit(
+                            "xor",
+                            Some(result.clone()),
+                            vec![Operand::Reg(value), Operand::Reg(ones)],
+                        );
+                    }
+                    _ => return Err(Error::new(format!("unsupported unary operator `{op}`"))),
+                }
+
+                Ok(result)
+            }
+            Expr::Binary { op, lhs, rhs } => {
+                let left = self.eval_expr(lhs)?;
+                let right = self.eval_expr(rhs)?;
+                let result = self.fresh_temp();
+                let mir_op = match op.as_str() {
+                    "+" => "add",
+                    "-" => "sub",
+                    "*" => "mul",
+                    "/" => "div",
+                    "%" => "rem",
+                    "&" | "and" => "and",
+                    "|" | "or" => "or",
+                    "^" => "xor",
+                    "<<" => "shl",
+                    ">>" => "shr",
+                    "==" => "eq",
+                    "!=" => "ne",
+                    "<" => "lt",
+                    "<=" => "le",
+                    ">" => "gt",
+                    ">=" => "ge",
+                    _ => return Err(Error::new(format!("unsupported binary operator `{op}`"))),
+                };
+
+                self.emit(
+                    mir_op,
+                    Some(result.clone()),
+                    vec![Operand::Reg(left), Operand::Reg(right)],
+                );
+                Ok(result)
+            }
+            Expr::Call { name, args, explicit_symbol } => {
+                let mut operands = Vec::new();
+                operands.push(Operand::Symbol(name.clone()));
+
+                for arg in args {
+                    let value = self.eval_expr(arg)?;
+                    operands.push(Operand::Reg(value));
+                }
+
+                let result = self.fresh_temp();
+                self.emit("call", Some(result.clone()), operands);
+                let _ = explicit_symbol;
+                Ok(result)
+            }
+            Expr::Cast { expr, .. } => {
+                let value = self.eval_expr(expr)?;
+                let result = self.fresh_temp();
+                self.emit(
+                    "cast",
+                    Some(result.clone()),
+                    vec![Operand::Reg(value)],
+                );
+                Ok(result)
+            }
+            Expr::Field { .. } => Err(Error::new("field expressions are not supported yet")),
+            Expr::Index { .. } => Err(Error::new("index expressions are not supported yet")),
+        }
+    }
+
+    fn lower_stmt(&mut self, stmt: &Stmt) -> Result<(), Error> {
+        match stmt {
+            Stmt::Let { name, init, .. } => {
+                let value = self.eval_expr(init)?;
+                if !self.locals.contains_key(name) {
+                    self.locals.insert(name.clone(), name.clone());
+                }
+                let dest = self.locals[name].clone();
+                self.emit("copy", Some(dest), vec![Operand::Reg(value)]);
+                Ok(())
+            }
+            Stmt::Return(expr) => {
+                match expr {
+                    Some(expr) => {
+                        let value = self.eval_expr(expr)?;
+                        self.emit("ret", None, vec![Operand::Reg(value)]);
+                    }
+                    None => self.emit("ret", None, Vec::new()),
+                }
+                Ok(())
+            }
+            Stmt::If { cond, then, els } => {
+                let cond_value = self.eval_expr(cond)?;
+                let then_label = self.fresh_block("then");
+                let else_label = self.fresh_block("else");
+                let end_label = self.fresh_block("end");
+
+                self.emit(
+                    "br_if",
+                    None,
+                    vec![
+                        Operand::Reg(cond_value),
+                        Operand::Label(then_label.clone()),
+                        Operand::Label(if els.is_some() {
+                            else_label.clone()
+                        } else {
+                            end_label.clone()
+                        }),
+                    ],
+                );
+
+                let then_index = self.block_index(&then_label);
+                self.set_current(then_index);
+                for stmt in then {
+                    self.lower_stmt(stmt)?;
+                }
+                if !self.last_is_terminator() {
+                    self.emit("br", None, vec![Operand::Label(end_label.clone())]);
+                }
+
+                if let Some(els) = els {
+                    let else_index = self.block_index(&else_label);
+                    self.set_current(else_index);
+                    for stmt in els {
+                        self.lower_stmt(stmt)?;
+                    }
+                    if !self.last_is_terminator() {
+                        self.emit("br", None, vec![Operand::Label(end_label.clone())]);
+                    }
+                }
+
+                let end_index = self.block_index(&end_label);
+                self.set_current(end_index);
+                Ok(())
+            }
+            Stmt::While { cond, body } => {
+                let cond_label = self.fresh_block("while_cond");
+                let body_label = self.fresh_block("while_body");
+                let end_label = self.fresh_block("while_end");
+
+                if !self.last_is_terminator() {
+                    self.emit("br", None, vec![Operand::Label(cond_label.clone())]);
+                }
+
+                let cond_index = self.block_index(&cond_label);
+                self.set_current(cond_index);
+                let value = self.eval_expr(cond)?;
+                self.emit(
+                    "br_if",
+                    None,
+                    vec![
+                        Operand::Reg(value),
+                        Operand::Label(body_label.clone()),
+                        Operand::Label(end_label.clone()),
+                    ],
+                );
+
+                let body_index = self.block_index(&body_label);
+                self.set_current(body_index);
+                self.loops.push((end_label.clone(), cond_label.clone()));
+                for stmt in body {
+                    self.lower_stmt(stmt)?;
+                }
+                self.loops.pop();
+
+                if !self.last_is_terminator() {
+                    self.emit("br", None, vec![Operand::Label(cond_label.clone())]);
+                }
+
+                let end_index = self.block_index(&end_label);
+                self.set_current(end_index);
+                Ok(())
+            }
+            Stmt::Loop { body } => {
+                let body_label = self.fresh_block("loop_body");
+                let end_label = self.fresh_block("loop_end");
+
+                if !self.last_is_terminator() {
+                    self.emit("br", None, vec![Operand::Label(body_label.clone())]);
+                }
+
+                let body_index = self.block_index(&body_label);
+                self.set_current(body_index);
+                self.loops.push((end_label.clone(), body_label.clone()));
+                for stmt in body {
+                    self.lower_stmt(stmt)?;
+                }
+                self.loops.pop();
+
+                if !self.last_is_terminator() {
+                    self.emit("br", None, vec![Operand::Label(body_label.clone())]);
+                }
+
+                let end_index = self.block_index(&end_label);
+                self.set_current(end_index);
+                Ok(())
+            }
+            Stmt::Break => {
+                if let Some((end_label, _)) = self.loops.last() {
+                    self.emit("br", None, vec![Operand::Label(end_label.clone())]);
+                }
+                Ok(())
+            }
+            Stmt::Continue => {
+                if let Some((_, continue_label)) = self.loops.last() {
+                    self.emit("br", None, vec![Operand::Label(continue_label.clone())]);
+                }
+                Ok(())
+            }
+            Stmt::Assign { target, value } => {
+                match target {
+                    Expr::Ident(name) => {
+                        let value = self.eval_expr(value)?;
+                        if !self.locals.contains_key(name) {
+                            self.locals.insert(name.clone(), name.clone());
+                        }
+                        let dest = self.locals[name].clone();
+                        self.emit("copy", Some(dest), vec![Operand::Reg(value)]);
+                        Ok(())
+                    }
+                    _ => Err(Error::new("only simple variable assignment is supported yet")),
+                }
+            }
+            Stmt::Expr(expr) => {
+                self.eval_expr(expr)?;
+                Ok(())
+            }
+        }
+    }
+}
+
+fn lower_normal_function(func: &Function, stmts: &[Stmt]) -> Result<MirFunction, Error> {
+    let mut lowerer = NormalLowerer::new(func);
+
+    for stmt in stmts {
+        lowerer.lower_stmt(stmt)?;
+    }
+
+    if !lowerer.last_is_terminator() && func.ret.name != "never" {
+        lowerer.emit("unreachable", None, Vec::new());
+    }
+
+    Ok(MirFunction {
+        name: func.name.clone(),
+        params: func
+            .params
+            .iter()
+            .map(|p| Param { name: p.name.clone(), ty: p.ty.clone() })
+            .collect(),
+        ret: func.ret.clone(),
+        blocks: lowerer.blocks,
+        is_entry: func.is_entry,
+    })
+}

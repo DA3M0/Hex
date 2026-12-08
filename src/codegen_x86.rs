@@ -1,0 +1,793 @@
+use std::collections::HashMap;
+
+use crate::error::Error;
+use crate::mir::{Function, Inst, Module, Operand};
+
+const ARG_REGS: [&str; 6] = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
+
+pub fn compile(module: &Module) -> Result<Vec<u8>, Error> {
+    let mut codegen = Codegen::new();
+    codegen.compile_module(module)?;
+    codegen.finish()
+}
+
+pub fn compile_executable(
+    module: &Module,
+    profile: &str,
+) -> Result<(Vec<u8>, usize), Error> {
+    let entry = module
+        .entry
+        .clone()
+        .ok_or_else(|| Error::new("program has no entry function"))?;
+
+    let mut codegen = Codegen::new();
+    codegen.compile_module(module)?;
+
+    let entry_offset = if profile == "bare" {
+        *codegen
+            .labels
+            .get(&format!("fn/{}", entry))
+            .ok_or_else(|| Error::new(format!("unknown entry function `{}`", entry)))?
+    } else {
+        let offset = codegen.code.len();
+        codegen.emit_label("fn/__hex_entry_stub");
+        codegen.emit_call(&entry);
+        codegen.emit_mov_reg_reg("rdi", "rax");
+        codegen.emit_mov_reg_imm64("rax", 60);
+        codegen.emit_syscall();
+        codegen.emit_bytes(&[0x0f, 0x0b]);
+        offset
+    };
+
+    let code = codegen.finish()?;
+    Ok((code, entry_offset))
+}
+
+struct Codegen {
+    code: Vec<u8>,
+    labels: HashMap<String, usize>,
+    fixups: Vec<Fixup>,
+}
+
+struct Fixup {
+    at: usize,
+    label: String,
+    kind: FixupKind,
+}
+
+enum FixupKind {
+    Rel32,
+}
+
+impl Codegen {
+    fn new() -> Self {
+        Self {
+            code: Vec::new(),
+            labels: HashMap::new(),
+            fixups: Vec::new(),
+        }
+    }
+
+    fn compile_module(&mut self, module: &Module) -> Result<(), Error> {
+        for function in &module.functions {
+            self.compile_function(function)?;
+        }
+        Ok(())
+    }
+
+    fn compile_function(&mut self, function: &Function) -> Result<(), Error> {
+        let mut slots: HashMap<String, usize> = HashMap::new();
+
+        for param in &function.params {
+            slots.insert(param.name.clone(), slots.len());
+        }
+
+        for block in &function.blocks {
+            for inst in &block.insts {
+                if let Some(dest) = &inst.dest {
+                    if !slots.contains_key(dest) {
+                        let next = slots.len();
+                        slots.insert(dest.clone(), next);
+                    }
+                }
+                for operand in &inst.operands {
+                    if let Operand::Reg(name) = operand {
+                        if !slots.contains_key(name) {
+                            let next = slots.len();
+                            slots.insert(name.clone(), next);
+                        }
+                    }
+                }
+            }
+        }
+
+        let frame_size = ((slots.len() * 8 + 15) / 16) * 16;
+
+        self.emit_label(&format!("fn/{}", function.name));
+        self.emit_push("rbp");
+        self.emit_mov_reg_reg("rbp", "rsp");
+        if frame_size > 0 {
+            self.emit_sub_reg_imm32("rsp", frame_size as i64);
+        }
+
+        for (index, param) in function.params.iter().enumerate() {
+            if index >= ARG_REGS.len() {
+                return Err(Error::new(format!(
+                    "function `{}` has more than {} parameters, which is not supported yet",
+                    function.name,
+                    ARG_REGS.len()
+                )));
+            }
+            let offset = self.slot_offset(slots[&param.name]);
+            self.emit_mov_mem_reg("rbp", offset, ARG_REGS[index]);
+        }
+
+        for block in &function.blocks {
+            self.emit_label(&format!("{}/{}", function.name, block.label));
+            for inst in &block.insts {
+                self.compile_inst(function, inst, &slots)?;
+            }
+        }
+
+        Ok(())
+    }
+
+    fn slot_offset(&self, index: usize) -> i64 {
+        -((index as i64 + 1) * 8)
+    }
+
+    fn compile_inst(
+        &mut self,
+        function: &Function,
+        inst: &Inst,
+        slots: &HashMap<String, usize>,
+    ) -> Result<(), Error> {
+        match inst.op.as_str() {
+            "const" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("const instruction requires destination"))?;
+                let value = match inst.operands.first() {
+                    Some(Operand::Int(value)) => *value,
+                    _ => return Err(Error::new("const instruction requires integer operand")),
+                };
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_imm64("rbp", offset, value);
+            }
+            "add" | "sub" | "mul" | "div" | "rem" | "and" | "or" | "xor" | "shl" | "shr"
+            | "sar" | "eq" | "ne" | "lt" | "le" | "gt" | "ge" => {
+
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new(format!("`{}` requires destination", inst.op)))?;
+                let lhs = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new(format!("`{}` requires left operand", inst.op)))?;
+                let rhs = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new(format!("`{}` requires right operand", inst.op)))?;
+
+                self.load_operand(lhs, "rax", slots)?;
+                self.load_operand(rhs, "rcx", slots)?;
+                self.emit_binary_op(&inst.op)?;
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "copy" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("copy requires destination"))?;
+                let source = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("copy requires source operand"))?;
+                self.load_operand(source, "rax", slots)?;
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "cast" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("cast requires destination"))?;
+                let source = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("cast requires source operand"))?;
+                self.load_operand(source, "rax", slots)?;
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "call" => {
+                let target = match inst.operands.first() {
+                    Some(Operand::Symbol(name)) => name.clone(),
+                    _ => return Err(Error::new("call instruction requires function symbol")),
+                };
+                let args = &inst.operands[1..];
+                for (index, arg) in args.iter().enumerate() {
+                    if index >= ARG_REGS.len() {
+                        return Err(Error::new("too many call arguments"));
+                    }
+                    self.load_operand(arg, ARG_REGS[index], slots)?;
+                }
+                self.emit_call(&target);
+                if let Some(dest) = &inst.dest {
+                    let offset = self.slot_offset(slots[dest]);
+                    self.emit_mov_mem_reg("rbp", offset, "rax");
+                }
+            }
+            "ret" => {
+                match inst.operands.first() {
+                    Some(operand) => self.load_operand(operand, "rax", slots)?,
+                    None => self.emit_mov_reg_imm64("rax", 0),
+                }
+                self.emit_function_epilogue();
+            }
+            "br" => {
+                if let Some(Operand::LabelWithArgs(label, args)) = inst.operands.first() {
+                    self.copy_block_args(function, label, args, slots)?;
+                } else if let Some(Operand::Label(label)) = inst.operands.first() {
+                    self.emit_jmp(&format!("{}/{}", function.name, label));
+                } else {
+                    return Err(Error::new("br instruction requires label"));
+                }
+            }
+            "br_if" => {
+                let cond = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("br_if requires condition"))?;
+                let true_target = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("br_if requires true target"))?;
+                let false_target = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("br_if requires false target"))?;
+
+                self.load_operand(cond, "rax", slots)?;
+                self.emit_test_reg_reg("rax", "rax");
+                match true_target {
+                    Operand::Label(label) => {
+                        self.emit_jcc(0x95, &format!("{}/{}", function.name, label));
+                    }
+                    _ => return Err(Error::new("br_if true target must be a plain label")),
+                }
+                match false_target {
+                    Operand::Label(label) => {
+                        self.emit_jmp(&format!("{}/{}", function.name, label));
+                    }
+                    _ => return Err(Error::new("br_if false target must be a plain label")),
+                }
+            }
+            "load" | "store" | "offset" => {
+                self.compile_memory_inst(inst, slots)?;
+            }
+            "trap" | "unreachable" => {
+                self.emit_bytes(&[0x0f, 0x0b]);
+            }
+            "arch.cpu.pause" => {
+                self.emit_bytes(&[0xf3, 0x90]);
+            }
+            "arch.cpu.halt" => {
+                self.emit_bytes(&[0xf4]);
+            }
+            "arch.interrupt.disable" => {
+                self.emit_bytes(&[0xfa]);
+            }
+            "arch.interrupt.enable" => {
+                self.emit_bytes(&[0xfb]);
+            }
+            "arch.timestamp.read" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("arch.timestamp.read requires destination"))?;
+                self.emit_bytes(&[0x0f, 0x31]);
+                self.emit_bytes(&[0x48, 0xc1, 0xe2, 0x20]); // shl rdx, 32
+                self.emit_bytes(&[0x48, 0x09, 0xd0]); // or rax, rdx
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "arch.stack_pointer.read" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("arch.stack_pointer.read requires destination"))?;
+                self.emit_mov_reg_reg("rax", "rsp");
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            _ => {
+                return Err(Error::new(format!(
+                    "unsupported machine instruction `{}`",
+                    inst.op
+                )));
+            }
+        }
+
+        Ok(())
+    }
+
+    fn compile_memory_inst(
+        &mut self,
+        inst: &Inst,
+        slots: &HashMap<String, usize>,
+    ) -> Result<(), Error> {
+        match inst.op.as_str() {
+            "offset" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("offset requires destination"))?;
+                let base = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("offset requires base"))?;
+                let index = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("offset requires index"))?;
+                let scale = inst.scale.unwrap_or(1);
+
+                self.load_operand(base, "rax", slots)?;
+                self.load_operand(index, "rcx", slots)?;
+                if scale > 1 {
+                    self.emit_imul_reg_imm32("rcx", scale as i64);
+                }
+                self.emit_add_reg_reg("rax", "rcx");
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "load" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("load requires destination"))?;
+                let address = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("load requires address"))?;
+                self.load_operand(address, "rax", slots)?;
+                self.emit_mov_reg_mem("rax", "rax", 0);
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "store" => {
+                let address = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("store requires address"))?;
+                let value = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("store requires value"))?;
+                self.load_operand(address, "rax", slots)?;
+                self.load_operand(value, "rcx", slots)?;
+                self.emit_mov_mem_reg("rax", 0, "rcx");
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    fn load_operand(
+        &mut self,
+        operand: &Operand,
+        reg: &str,
+        slots: &HashMap<String, usize>,
+    ) -> Result<(), Error> {
+        match operand {
+            Operand::Reg(name) => {
+                let offset = self.slot_offset(slots[name]);
+                self.emit_mov_reg_mem(reg, "rbp", offset);
+            }
+            Operand::Int(value) => self.emit_mov_reg_imm64(reg, *value),
+            Operand::Symbol(_) => {
+                return Err(Error::new("symbol operands are not supported in expressions yet"))
+            }
+            Operand::Label(_) => {
+                return Err(Error::new("label operands are not supported in expressions yet"))
+            }
+            Operand::LabelWithArgs(_, _) => {
+                return Err(Error::new("label-with-args operands are not supported here"))
+            }
+            Operand::Keyword(_) => {
+                return Err(Error::new("keyword operands are not supported here"))
+            }
+            Operand::KeywordInt(_, _) => {
+                return Err(Error::new("keyword-int operands are not supported here"))
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_binary_op(&mut self, op: &str) -> Result<(), Error> {
+        match op {
+            "add" => self.emit_add_reg_reg("rax", "rcx"),
+            "sub" => self.emit_sub_reg_reg("rax", "rcx"),
+            "mul" => self.emit_imul_reg_reg("rax", "rcx"),
+            "div" => {
+                self.emit_xor_reg_reg("rdx", "rdx");
+                self.emit_div_reg("rcx");
+            }
+            "rem" => {
+                self.emit_xor_reg_reg("rdx", "rdx");
+                self.emit_div_reg("rcx");
+                self.emit_mov_reg_reg("rax", "rdx");
+            }
+            "and" => self.emit_and_reg_reg("rax", "rcx"),
+            "or" => self.emit_or_reg_reg("rax", "rcx"),
+            "xor" => self.emit_xor_reg_reg("rax", "rcx"),
+            "shl" => self.emit_shift_reg_cl("shl"),
+            "shr" => self.emit_shift_reg_cl("shr"),
+            "sar" => self.emit_shift_reg_cl("sar"),
+            "eq" | "ne" | "lt" | "le" | "gt" | "ge" => {
+                self.emit_cmp_reg_reg("rax", "rcx");
+                let cc = match op {
+                    "eq" => 0x94,
+                    "ne" => 0x95,
+                    "lt" => 0x9c,
+                    "le" => 0x9e,
+                    "gt" => 0x9f,
+                    "ge" => 0x9d,
+                    _ => unreachable!(),
+                };
+                self.emit_bytes(&[0x0f, cc, 0xc0]); // setcc al
+                self.emit_bytes(&[0x0f, 0xb6, 0xc0]); // movzx eax, al
+            }
+            _ => return Err(Error::new(format!("unsupported binary operation `{op}`"))),
+        }
+        Ok(())
+    }
+
+    fn copy_block_args(
+        &mut self,
+        function: &Function,
+        label: &str,
+        args: &[Operand],
+        slots: &HashMap<String, usize>,
+    ) -> Result<(), Error> {
+        let target_label = format!("{}/{}", function.name, label);
+        let block = function
+            .blocks
+            .iter()
+            .find(|block| block.label == label)
+            .ok_or_else(|| Error::new(format!("unknown block `{label}`")))?;
+
+        for (index, arg) in args.iter().enumerate() {
+            let param = block
+                .params
+                .get(index)
+                .ok_or_else(|| Error::new("too many block arguments"))?;
+            let offset = self.slot_offset(slots[&param.name]);
+            self.load_operand(arg, "rax", slots)?;
+            self.emit_mov_mem_reg("rbp", offset, "rax");
+        }
+
+        self.emit_jmp(&target_label);
+        Ok(())
+    }
+
+    fn emit_branch_with_args(
+        &mut self,
+        function: &Function,
+        target: &Operand,
+        slots: &HashMap<String, usize>,
+    ) -> Result<(), Error> {
+        match target {
+            Operand::Label(label) => {
+                self.emit_jmp(&format!("{}/{}", function.name, label));
+            }
+            Operand::LabelWithArgs(label, args) => {
+                self.copy_block_args(function, label, args, slots)?;
+            }
+            _ => return Err(Error::new("branch target must be a label")),
+        }
+        Ok(())
+    }
+
+    fn emit_function_epilogue(&mut self) {
+        self.emit_mov_reg_reg("rsp", "rbp");
+        self.emit_pop("rbp");
+        self.emit_ret();
+    }
+
+    fn emit_label(&mut self, label: &str) {
+        self.labels.insert(label.to_string(), self.code.len());
+    }
+
+    fn emit_fixup(&mut self, label: &str, kind: FixupKind) {
+        self.fixups.push(Fixup {
+            at: self.code.len(),
+            label: label.to_string(),
+            kind,
+        });
+        match kind {
+            FixupKind::Rel32 => self.emit_bytes(&[0, 0, 0, 0]),
+        }
+    }
+
+    fn emit_jmp(&mut self, label: &str) {
+        self.emit_bytes(&[0xe9]);
+        self.emit_fixup(label, FixupKind::Rel32);
+    }
+
+    fn emit_call(&mut self, function: &str) {
+        self.emit_bytes(&[0xe8]);
+        self.emit_fixup(&format!("fn/{}", function), FixupKind::Rel32);
+    }
+
+    fn emit_jcc(&mut self, cc: u8, label: &str) {
+        self.emit_bytes(&[0x0f, 0x80 + (cc - 0x90)]);
+        self.emit_fixup(label, FixupKind::Rel32);
+    }
+
+    fn emit_ret(&mut self) {
+        self.emit_bytes(&[0xc3]);
+    }
+
+    fn emit_push(&mut self, reg: &str) {
+        let code = reg_code(reg);
+        if code >= 8 {
+            self.emit_bytes(&[0x41, 0x50 + (code - 8)]);
+        } else {
+            self.emit_bytes(&[0x50 + code]);
+        }
+    }
+
+    fn emit_pop(&mut self, reg: &str) {
+        let code = reg_code(reg);
+        if code >= 8 {
+            self.emit_bytes(&[0x41, 0x58 + (code - 8)]);
+        } else {
+            self.emit_bytes(&[0x58 + code]);
+        }
+    }
+
+    fn emit_bytes(&mut self, bytes: &[u8]) {
+        self.code.extend_from_slice(bytes);
+    }
+
+    fn emit_rex(&mut self, w: bool, r: bool, x: bool, b: bool) {
+        let mut rex = 0x40;
+        if w {
+            rex |= 0x08;
+        }
+        if r {
+            rex |= 0x04;
+        }
+        if x {
+            rex |= 0x02;
+        }
+        if b {
+            rex |= 0x01;
+        }
+        self.emit_bytes(&[rex]);
+    }
+
+    fn emit_modrm(&mut self, reg: u8, rm: u8, mod_bits: u8) {
+        self.emit_bytes(&[(mod_bits << 6) | ((reg & 7) << 3) | (rm & 7)]);
+    }
+
+    fn emit_modrm_mem(&mut self, reg: u8, base: &str, disp: i64) {
+        let base_code = reg_code(base);
+        if base_code == 4 {
+            // [rsp + disp] requires SIB, which we don't need for stack slots.
+            panic!("memory operand using rsp is not supported");
+        }
+
+        if disp >= -128 && disp <= 127 {
+            self.emit_modrm(reg, base_code, 0b01);
+            self.emit_bytes(&(disp as i8).to_le_bytes());
+        } else {
+            self.emit_modrm(reg, base_code, 0b10);
+            self.emit_bytes(&disp.to_le_bytes());
+        }
+    }
+
+    fn emit_mov_reg_imm64(&mut self, reg: &str, value: i64) {
+        let code = reg_code(reg);
+        if value >= i32::MIN as i64 && value <= i32::MAX as i64 {
+            self.emit_rex(true, false, false, code >= 8);
+            self.emit_bytes(&[0xc7]);
+            self.emit_modrm(0, code, 0b11);
+            self.emit_bytes(&(value as i32).to_le_bytes());
+        } else {
+            self.emit_rex(true, false, false, code >= 8);
+            self.emit_bytes(&[0xb8 + (code & 7)]);
+            self.emit_bytes(&value.to_le_bytes());
+        }
+    }
+
+    fn emit_mov_mem_imm64(&mut self, base: &str, disp: i64, value: i64) {
+        if value < i32::MIN as i64 || value > i32::MAX as i64 {
+            self.emit_mov_reg_imm64("rax", value);
+            self.emit_mov_mem_reg(base, disp, "rax");
+            return;
+        }
+        self.emit_rex(true, false, false, reg_code(base) >= 8);
+        self.emit_bytes(&[0xc7]);
+        self.emit_modrm_mem(0, base, disp);
+        self.emit_bytes(&(value as i32).to_le_bytes());
+    }
+
+    fn emit_mov_reg_mem(&mut self, reg: &str, base: &str, disp: i64) {
+        let reg = reg_code(reg);
+        self.emit_rex(true, reg >= 8, false, reg_code(base) >= 8);
+        self.emit_bytes(&[0x8b]);
+        self.emit_modrm_mem(reg, base, disp);
+    }
+
+    fn emit_mov_mem_reg(&mut self, base: &str, disp: i64, reg: &str) {
+        let reg = reg_code(reg);
+        self.emit_rex(true, reg >= 8, false, reg_code(base) >= 8);
+        self.emit_bytes(&[0x89]);
+        self.emit_modrm_mem(reg, base, disp);
+    }
+
+    fn emit_mov_reg_reg(&mut self, dst: &str, src: &str) {
+        let dst_code = reg_code(dst);
+        let src_code = reg_code(src);
+        self.emit_rex(true, src_code >= 8, false, dst_code >= 8);
+        self.emit_bytes(&[0x89]);
+        self.emit_modrm(src_code, dst_code, 0b11);
+    }
+
+    fn emit_add_reg_reg(&mut self, dst: &str, src: &str) {
+        self.emit_alu_reg_reg(0x01, dst, src);
+    }
+
+    fn emit_sub_reg_reg(&mut self, dst: &str, src: &str) {
+        self.emit_alu_reg_reg(0x29, dst, src);
+    }
+
+    fn emit_and_reg_reg(&mut self, dst: &str, src: &str) {
+        self.emit_alu_reg_reg(0x21, dst, src);
+    }
+
+    fn emit_or_reg_reg(&mut self, dst: &str, src: &str) {
+        self.emit_alu_reg_reg(0x09, dst, src);
+    }
+
+    fn emit_xor_reg_reg(&mut self, dst: &str, src: &str) {
+        self.emit_alu_reg_reg(0x31, dst, src);
+    }
+
+    fn emit_alu_reg_reg(&mut self, opcode: u8, dst: &str, src: &str) {
+        let dst_code = reg_code(dst);
+        let src_code = reg_code(src);
+        self.emit_rex(true, src_code >= 8, false, dst_code >= 8);
+        self.emit_bytes(&[opcode]);
+        self.emit_modrm(src_code, dst_code, 0b11);
+    }
+
+    fn emit_imul_reg_reg(&mut self, dst: &str, src: &str) {
+        let dst_code = reg_code(dst);
+        let src_code = reg_code(src);
+        self.emit_rex(true, src_code >= 8, false, dst_code >= 8);
+        self.emit_bytes(&[0x0f, 0xaf]);
+        self.emit_modrm(src_code, dst_code, 0b11);
+    }
+
+    fn emit_imul_reg_imm32(&mut self, reg: &str, value: i64) {
+        let code = reg_code(reg);
+        self.emit_rex(true, false, false, code >= 8);
+        self.emit_bytes(&[0x69]);
+        self.emit_modrm(code, code, 0b11);
+        self.emit_bytes(&(value as i32).to_le_bytes());
+    }
+
+    fn emit_div_reg(&mut self, reg: &str) {
+        let code = reg_code(reg);
+        self.emit_rex(true, false, false, code >= 8);
+        self.emit_bytes(&[0xf7]);
+        self.emit_modrm(6, code, 0b11);
+    }
+
+    fn emit_shift_reg_cl(&mut self, kind: &str) {
+        let code = reg_code("rax");
+        self.emit_rex(true, false, false, false);
+        let opcode = match kind {
+            "shl" => 0xd3,
+            "shr" => 0xd3,
+            "sar" => 0xd3,
+            _ => unreachable!(),
+        };
+        self.emit_bytes(&[opcode]);
+        let reg_field = match kind {
+            "shl" => 4,
+            "shr" => 5,
+            "sar" => 7,
+            _ => unreachable!(),
+        };
+        self.emit_modrm(reg_field, code, 0b11);
+    }
+
+    fn emit_cmp_reg_reg(&mut self, lhs: &str, rhs: &str) {
+        let lhs_code = reg_code(lhs);
+        let rhs_code = reg_code(rhs);
+        self.emit_rex(true, rhs_code >= 8, false, lhs_code >= 8);
+        self.emit_bytes(&[0x39]);
+        self.emit_modrm(rhs_code, lhs_code, 0b11);
+    }
+
+    fn emit_test_reg_reg(&mut self, lhs: &str, rhs: &str) {
+        let lhs_code = reg_code(lhs);
+        let rhs_code = reg_code(rhs);
+        self.emit_rex(true, rhs_code >= 8, false, lhs_code >= 8);
+        self.emit_bytes(&[0x85]);
+        self.emit_modrm(rhs_code, lhs_code, 0b11);
+    }
+
+    fn emit_sub_reg_imm32(&mut self, reg: &str, value: i64) {
+        let code = reg_code(reg);
+        self.emit_rex(true, false, false, code >= 8);
+        self.emit_bytes(&[0x81]);
+        self.emit_modrm(5, code, 0b11);
+        self.emit_bytes(&(value as i32).to_le_bytes());
+    }
+
+    fn emit_syscall(&mut self) {
+        self.emit_bytes(&[0x0f, 0x05]);
+    }
+
+    fn finish(mut self) -> Result<Vec<u8>, Error> {
+        for fixup in self.fixups.drain(..) {
+            let target = *self
+                .labels
+                .get(&fixup.label)
+                .ok_or_else(|| Error::new(format!("unknown label `{}`", fixup.label)))?;
+            let rel = target as i64 - (fixup.at + 4) as i64;
+            if rel < i32::MIN as i64 || rel > i32::MAX as i64 {
+                return Err(Error::new("branch target out of range"));
+            }
+            let bytes = (rel as i32).to_le_bytes();
+            self.code[fixup.at..fixup.at + 4].copy_from_slice(&bytes);
+        }
+
+        Ok(self.code)
+    }
+}
+
+fn reg_code(reg: &str) -> u8 {
+    match reg {
+        "rax" => 0,
+        "rcx" => 1,
+        "rdx" => 2,
+        "rbx" => 3,
+        "rsp" => 4,
+        "rbp" => 5,
+        "rsi" => 6,
+        "rdi" => 7,
+        "r8" => 8,
+        "r9" => 9,
+        "r10" => 10,
+        "r11" => 11,
+        "r12" => 12,
+        "r13" => 13,
+        "r14" => 14,
+        "r15" => 15,
+        _ => panic!("unsupported register `{reg}`"),
+    }
+}
+
+/// Hosted Linux entry stub that calls the Hex entry function and exits with its value.
+pub fn entry_stub(entry_function: &str) -> Vec<u8> {
+    let mut code = Codegen::new();
+    code.emit_label("fn/__hex_entry_stub");
+    code.emit_call(entry_function);
+    code.emit_mov_reg_reg("rdi", "rax");
+    code.emit_mov_reg_imm64("rax", 60);
+    code.emit_syscall();
+
+    // This is not usually reached, but keeps the stub well-formed.
+    code.emit_bytes(&[0x0f, 0x0b]);
+    code.finish().unwrap_or_default()
+}

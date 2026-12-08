@@ -1,0 +1,7 @@
+module minimal
+target x86_64
+
+entry func @main() -> i32 {
+    let value: u64 = 42
+    return value as i32
+}

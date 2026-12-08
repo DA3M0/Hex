@@ -1,0 +1,14 @@
+module simple_loop
+target x86_64
+
+entry func @main() -> i32 {
+    let i: u64 = 1
+    let sum: u64 = 0
+
+    while i <= 3 {
+        sum = sum + i
+        i = i + 1
+    }
+
+    return sum as i32
+}

@@ -1,0 +1,81 @@
+// Hex V0 示例：普通业务逻辑与底层设备控制混合。
+// 该示例按当前 V0 设计书写，用于展示语法形态，不代表已有编译器实现。
+
+module v0_device_demo
+target x86_64
+require arch.x86_64
+
+const STATUS_READY: u32 = 1
+const COMMAND_START: u32 = 1
+const RX_WINDOW: usize = 64
+
+#[align(64)]
+global rx_buffer: [4096]u8 = zero
+
+type DeviceState {
+    received: usize
+    ready: bool
+}
+
+func @count_nonzero(bytes: []u8) -> usize {
+    let count: usize = 0
+
+    for byte in bytes {
+        if byte != 0 {
+            count = count + 1
+        }
+    }
+
+    return count
+}
+
+machine func @read_status(%address: mmio[u32]) -> u32 cc(hex_bare) {
+entry:
+    %status: u32 = load volatile %address, align 4
+    fence acquire
+    ret %status
+}
+
+machine func @write_command(%address: mmio[u32], %command: u32) cc(hex_bare) {
+entry:
+    fence release
+    store volatile %address, %command, align 4
+    ret
+}
+
+func @sample_device(address: mmio[u32]) -> DeviceState {
+    call @write_command(address, COMMAND_START)
+
+    let status = call @read_status(address)
+
+    if status != STATUS_READY {
+        return DeviceState {
+            received: 0,
+            ready: false
+        }
+    }
+
+    let window: []u8 = rx_buffer[0..RX_WINDOW]
+
+    return DeviceState {
+        received: count_nonzero(window),
+        ready: true
+    }
+}
+
+#[link_name("_start")]
+entry func @_start() -> never {
+    machine {
+        arch.interrupt.disable
+    }
+
+    loop {
+        let state = sample_device(mmio(0xFEB00000))
+
+        if state.ready {
+            machine {
+                arch.cpu.pause
+            }
+        }
+    }
+}
