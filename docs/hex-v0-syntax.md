@@ -33,11 +33,87 @@
 module app
 target x86_64
 
-import io
+import std.io
 require arch.x86_64
 ```
 
 `require` 表示源码所需能力，不选择编译目标，也不开启额外权限。若编译目标不满足要求，编译失败。
+
+## 2.1 标准库与分层导入
+
+Hex 的库分为四层：
+
+| 层 | 是否需要 `import` | 说明 |
+|---|---:|---|
+| `core` | 否 | 语言级基础类型和核心能力，默认可用 |
+| `std` | 是 | hosted 标准库，必须显式导入 |
+| `bare` | 否 | 裸机运行时 profile，不是普通模块 |
+| `arch` | 否 | 目标架构能力命名空间 |
+
+`std` 模块必须显式导入：
+
+```text
+import std.io
+import std.fs
+import std.string
+```
+
+也可以使用别名：
+
+```text
+import std.io as io
+```
+
+导入后使用点号路径：
+
+```text
+std.io.println("Hello, Hex")
+std.fs.read("input.txt")
+```
+
+`core` 默认可用，不需要导入：
+
+```text
+let value: Option[u64] = none
+let result: Result[u64, string] = err("failed")
+```
+
+如果未来 `core` 提供更多模块，可以允许显式导入，但基础 prelude 始终隐式可用。
+
+`bare` 不是模块，而是编译 profile。裸机程序不导入 `bare`，而是通过编译参数选择：
+
+```bash
+hex build kernel.hex --profile bare --target x86_64-bare
+```
+
+裸机源码通常这样写：
+
+```text
+module kernel
+target x86_64
+require arch.x86_64
+
+entry func @_start() -> never {
+    loop {}
+}
+```
+
+`arch` 也不是普通模块，不通过 `import` 引入。架构能力使用 `arch` 命名空间，并通过 `target` 和 `require` 声明：
+
+```text
+target x86_64
+require arch.x86_64
+```
+
+然后可以直接使用：
+
+```text
+machine {
+    arch.cpu.pause
+}
+```
+
+Hex 不使用 Rust 风格的 `::` 路径分隔符，统一使用 `.`。V0 不支持 `import std.*` 通配导入。
 
 ## 3. 编译配置
 
@@ -740,7 +816,7 @@ entry:
 module app
 target x86_64
 
-import io
+import std.io
 
 entry func @main(args: []string) -> i32 {
     io.println("Hello from Hex")
@@ -1035,6 +1111,10 @@ EBNF 中的 `expression`、`machine_operation` 和属性参数由前述对应章
 - 外部汇编器兼容和目标汇编转义。
 - 将未知操作交给外部汇编器的机制。
 - 以汇编兼容性为目标的指令命名或操作数规则。
+- Rust 源码兼容。
+- Rust ABI 兼容。
+- Rust 标准库兼容。
+- Cargo 生态兼容。
 
 ### 17.2 V0 暂缓内容
 

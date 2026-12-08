@@ -35,7 +35,7 @@ Hex 整体不提供 `asm`、汇编字符串、外部汇编器语法或内联汇�
 |---|---|---|---|
 | `module` | V0 | 声明当前模块 | `module app` |
 | `target` | V0 | 声明源码要求的指令集架构 | `target x86_64` |
-| `import` | V0 | 导入模块 | `import io` |
+| `import` | V0 | 导入模块或标准库模块 | `import std.io` |
 | `require` | V0 | 声明源码需要的硬件能力 | `require arch.x86_64` |
 | `export` | V0 | 导出模块级符号 | `export func @main...` |
 | `extern` | V0 | 声明外部符号或调用约定 | `extern func @device...` |
@@ -52,6 +52,34 @@ Hex 整体不提供 `asm`、汇编字符串、外部汇编器语法或内联汇�
 | `mut` | V0 | 构成可变引用或可变指针类型 | `&mut u64` |
 
 `hosted` 和 `bare` 是编译配置值，不是源码声明关键字。
+
+## 3.1 库分层与导入
+
+Hex 的库分为四层：
+
+| 层 | 是否需要 `import` | 说明 |
+|---|---:|---|
+| `core` | 否 | 语言级基础类型和核心能力，默认可用 |
+| `std` | 是 | hosted 标准库，必须显式导入 |
+| `bare` | 否 | 裸机运行时 profile，不是普通模块 |
+| `arch` | 否 | 目标架构能力命名空间 |
+
+`std` 使用点号路径导入：
+
+```text
+import std.io
+import std.fs
+```
+
+也可以使用别名：
+
+```text
+import std.io as io
+```
+
+路径分隔符统一使用 `.`，不使用 `::`。V0 不支持 `import std.*` 通配导入。
+
+`bare` 是编译 profile，不是导入对象。`arch` 也不是普通模块，通过 `target` 和 `require` 声明。
 
 ## 4. 普通控制流关键字
 
@@ -313,5 +341,9 @@ mmio[u32]    // 内存映射设备地址
 - 直接拼接目标机器助记符的转义语法。
 - 将未知操作交给外部汇编器的机制。
 - 以汇编兼容性为目标的指令命名或操作数规则。
+- Rust 源码兼容。
+- Rust ABI 兼容。
+- Rust 标准库兼容。
+- Cargo 生态兼容。
 
 Hex 的底层表达能力来自正式机器指令、类型化地址、硬件能力操作和 ABI，而不是嵌入另一门汇编语言。
