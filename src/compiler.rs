@@ -32,7 +32,7 @@ pub fn compile_test_source(source: &str) -> Result<Vec<u8>, Error> {
 
 fn make_test_runner(tests: &[String]) -> crate::mir::Function {
     use crate::mir::{Block, Function as MirFunction, Inst, Operand, Param};
-    use crate::ast::Type;
+    use crate::ast::{Type, TypeKind};
 
     let mut insts = Vec::new();
     let accumulator = "__test_acc".to_string();
@@ -101,7 +101,7 @@ fn make_test_runner(tests: &[String]) -> crate::mir::Function {
     MirFunction {
         name: "__hex_test_main".to_string(),
         params: Vec::<Param>::new(),
-        ret: Type { name: "i32".to_string() },
+        ret: Type::new(TypeKind::Int { signed: true, bits: 32 }),
         blocks: vec![Block {
             label: "entry".to_string(),
             params: Vec::new(),

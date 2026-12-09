@@ -1,30 +1,314 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddressSpace {
+    Phys,
+    Virt,
+    Mmio,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeKind {
+    Void,
+    Never,
+    Bool,
+    Int { signed: bool, bits: u16 },
+    Float { bits: u16 },
+    Char,
+    String,
+    Pointer {
+        pointee: Box<Type>,
+        mutable: bool,
+        reference: bool,
+    },
+    Array {
+        element: Box<Type>,
+        length: usize,
+    },
+    Slice {
+        element: Box<Type>,
+    },
+    Address {
+        space: AddressSpace,
+        element: Box<Type>,
+    },
+    Named {
+        name: String,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Type {
+    pub kind: TypeKind,
     pub name: String,
 }
 
 impl Type {
+    pub fn new(kind: TypeKind) -> Self {
+        let name = Self::render_name(&kind);
+        Self { kind, name }
+    }
+
+    fn render_name(kind: &TypeKind) -> String {
+        match kind {
+            TypeKind::Void => "void".to_string(),
+            TypeKind::Never => "never".to_string(),
+            TypeKind::Bool => "bool".to_string(),
+            TypeKind::Int { signed, bits } => {
+                if *signed {
+                    format!("i{bits}")
+                } else {
+                    format!("u{bits}")
+                }
+            }
+            TypeKind::Float { bits } => format!("f{bits}"),
+            TypeKind::Char => "char".to_string(),
+            TypeKind::String => "string".to_string(),
+            TypeKind::Pointer { pointee, mutable, reference } => {
+                let prefix = if *reference {
+                    if *mutable { "&mut " } else { "&" }
+                } else if *mutable {
+                    "*mut "
+                } else {
+                    "*"
+                };
+                format!("{prefix}{}", pointee.name)
+            }
+            TypeKind::Array { element, length } => format!("[{}]{}", length, element.name),
+            TypeKind::Slice { element } => format!("[]{}", element.name),
+            TypeKind::Address { space, element } => {
+                let space = match space {
+                    AddressSpace::Phys => "phys",
+                    AddressSpace::Virt => "virt",
+                    AddressSpace::Mmio => "mmio",
+                };
+                format!("{space}[{}]", element.name)
+            }
+            TypeKind::Named { name } => name.clone(),
+        }
+    }
+
     pub fn width(&self) -> usize {
-        match self.name.as_str() {
-            "i8" | "u8" => 1,
-            "i16" | "u16" => 2,
-            "i32" | "u32" | "f32" => 4,
-            "i64" | "u64" | "isize" | "usize" | "f64" => 8,
-            _ => 8,
+        match &self.kind {
+            TypeKind::Void | TypeKind::Never => 0,
+            TypeKind::Bool => 1,
+            TypeKind::Int { bits, .. } => (*bits as usize).div_ceil(8),
+            TypeKind::Float { bits } => (*bits as usize).div_ceil(8),
+            TypeKind::Char => 4,
+            TypeKind::String => 16,
+            TypeKind::Pointer { .. } => 8,
+            TypeKind::Array { element, length } => element.width() * length,
+            TypeKind::Slice { .. } => 16,
+            TypeKind::Address { .. } => 8,
+            TypeKind::Named { .. } => 8,
+        }
+    }
+
+    pub fn alignment(&self) -> usize {
+        match &self.kind {
+            TypeKind::Void | TypeKind::Never => 0,
+            TypeKind::Bool => 1,
+            TypeKind::Int { bits, .. } => (*bits as usize).div_ceil(8),
+            TypeKind::Float { bits } => (*bits as usize).div_ceil(8),
+            TypeKind::Char => 4,
+            TypeKind::String => 8,
+            TypeKind::Pointer { .. } => 8,
+            TypeKind::Array { element, .. } => element.alignment(),
+            TypeKind::Slice { .. } => 8,
+            TypeKind::Address { .. } => 8,
+            TypeKind::Named { .. } => 8,
         }
     }
 
     pub fn is_signed(&self) -> bool {
-        self.name.starts_with("i") && self.name != "isize"
+        matches!(self.kind, TypeKind::Int { signed: true, .. })
     }
 
     pub fn is_integer(&self) -> bool {
-        matches!(
-            self.name.as_str(),
-            "i8" | "i16" | "i32" | "i64" | "i128"
-                | "u8" | "u16" | "u32" | "u64" | "u128"
-                | "isize" | "usize"
-        )
+        matches!(self.kind, TypeKind::Int { .. })
+    }
+
+    pub fn is_pointer(&self) -> bool {
+        matches!(self.kind, TypeKind::Pointer { .. })
+    }
+
+    pub fn is_reference(&self) -> bool {
+        matches!(self.kind, TypeKind::Pointer { reference: true, .. })
+    }
+
+    pub fn is_aggregate(&self) -> bool {
+        matches!(self.kind, TypeKind::Array { .. } | TypeKind::Slice { .. })
+    }
+
+    pub fn is_void(&self) -> bool {
+        matches!(self.kind, TypeKind::Void)
+    }
+
+    pub fn is_never(&self) -> bool {
+        matches!(self.kind, TypeKind::Never)
+    }
+
+    pub fn is_bool(&self) -> bool {
+        matches!(self.kind, TypeKind::Bool)
+    }
+
+    pub fn is_float(&self) -> bool {
+        matches!(self.kind, TypeKind::Float { .. })
+    }
+
+    pub fn is_char(&self) -> bool {
+        matches!(self.kind, TypeKind::Char)
+    }
+
+    pub fn is_string(&self) -> bool {
+        matches!(self.kind, TypeKind::String)
+    }
+
+    pub fn is_array(&self) -> bool {
+        matches!(self.kind, TypeKind::Array { .. })
+    }
+
+    pub fn is_slice(&self) -> bool {
+        matches!(self.kind, TypeKind::Slice { .. })
+    }
+
+    pub fn is_address(&self) -> bool {
+        matches!(self.kind, TypeKind::Address { .. })
+    }
+
+    pub fn is_scalar(&self) -> bool {
+        !self.is_aggregate() && !matches!(self.kind, TypeKind::Named { .. })
+    }
+
+    pub fn address_space(&self) -> Option<AddressSpace> {
+        match &self.kind {
+            TypeKind::Address { space, .. } => Some(*space),
+            _ => None,
+        }
+    }
+
+    pub fn pointee(&self) -> Option<&Type> {
+        match &self.kind {
+            TypeKind::Pointer { pointee, .. }
+            | TypeKind::Address { element: pointee, .. } => Some(pointee),
+            _ => None,
+        }
+    }
+
+    pub fn element(&self) -> Option<&Type> {
+        match &self.kind {
+            TypeKind::Array { element, .. } | TypeKind::Slice { element } => Some(element),
+            _ => None,
+        }
+    }
+
+    pub fn is_trivially_copyable(&self) -> bool {
+        !self.is_void() && !self.is_never()
+    }
+
+    pub fn layout(&self) -> Layout {
+        Layout {
+            size: self.width(),
+            alignment: self.alignment(),
+        }
+    }
+
+    pub fn can_cast_to(&self, target: &Type) -> bool {
+        use TypeKind::*;
+        match (&self.kind, &target.kind) {
+            (Int { .. }, Int { .. }) => true,
+            (Int { .. }, Float { .. }) | (Float { .. }, Int { .. }) => true,
+            (Float { .. }, Float { .. }) => true,
+            (Bool, Int { .. }) | (Int { .. }, Bool) => true,
+            (Char, Int { .. }) | (Int { .. }, Char) => true,
+            (Pointer { .. }, Int { signed: false, bits: 64 })
+            | (Int { signed: false, bits: 64 }, Pointer { .. }) => true,
+            (Pointer { .. }, Pointer { .. }) => true,
+            (Address { .. }, Int { signed: false, bits: 64 })
+            | (Int { signed: false, bits: 64 }, Address { .. }) => true,
+            (Address { .. }, Address { .. }) => true,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Layout {
+    pub size: usize,
+    pub alignment: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn int(signed: bool, bits: u16) -> Type {
+        Type::new(TypeKind::Int { signed, bits })
+    }
+
+    fn pointer(mutable: bool, reference: bool) -> Type {
+        Type::new(TypeKind::Pointer {
+            pointee: Box::new(int(false, 8)),
+            mutable,
+            reference,
+        })
+    }
+
+    #[test]
+    fn primitive_layout_is_exact() {
+        assert_eq!(int(true, 8).layout(), Layout { size: 1, alignment: 1 });
+        assert_eq!(int(false, 16).layout(), Layout { size: 2, alignment: 2 });
+        assert_eq!(int(true, 32).layout(), Layout { size: 4, alignment: 4 });
+        assert_eq!(int(false, 64).layout(), Layout { size: 8, alignment: 8 });
+        assert_eq!(Type::new(TypeKind::Bool).layout(), Layout { size: 1, alignment: 1 });
+    }
+
+    #[test]
+    fn pointer_layout_is_machine_word() {
+        assert_eq!(pointer(false, false).layout(), Layout { size: 8, alignment: 8 });
+        assert_eq!(pointer(true, true).layout(), Layout { size: 8, alignment: 8 });
+    }
+
+    #[test]
+    fn aggregate_layout_tracks_element_size() {
+        let u8 = int(false, 8);
+        let array = Type::new(TypeKind::Array { element: Box::new(u8.clone()), length: 64 });
+        assert_eq!(array.layout(), Layout { size: 64, alignment: 1 });
+
+        let slice = Type::new(TypeKind::Slice { element: Box::new(u8) });
+        assert_eq!(slice.layout(), Layout { size: 16, alignment: 8 });
+    }
+
+    #[test]
+    fn address_types_are_machine_word() {
+        let ty = Type::new(TypeKind::Address {
+            space: AddressSpace::Mmio,
+            element: Box::new(int(false, 32)),
+        });
+
+        assert_eq!(ty.layout(), Layout { size: 8, alignment: 8 });
+        assert_eq!(ty.address_space(), Some(AddressSpace::Mmio));
+        assert!(ty.is_address());
+    }
+
+    #[test]
+    fn pointer_predicates_distinguish_pointer_and_reference() {
+        assert!(pointer(false, false).is_pointer());
+        assert!(!pointer(false, false).is_reference());
+
+        assert!(pointer(true, true).is_pointer());
+        assert!(pointer(true, true).is_reference());
+    }
+
+    #[test]
+    fn casts_cover_numeric_and_address_kinds() {
+        let u8 = int(false, 8);
+        let u32 = int(false, 32);
+        let f64 = Type::new(TypeKind::Float { bits: 64 });
+        let ptr = pointer(false, false);
+
+        assert!(u8.can_cast_to(&u32));
+        assert!(u32.can_cast_to(&f64));
+        assert!(ptr.can_cast_to(&int(false, 64)));
+        assert!(!u8.can_cast_to(&ptr));
     }
 }
 

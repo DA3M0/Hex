@@ -240,7 +240,7 @@ impl Parser {
         let ret = if self.match_punct("->") {
             self.parse_type()?
         } else {
-            Type { name: "void".to_string() }
+            Type::new(TypeKind::Void)
         };
 
         let cc = if self.peek_text() == "cc" {
@@ -314,26 +314,31 @@ impl Parser {
         match self.peek_kind().clone() {
             TokenKind::Punct(p) if p == "*" || p == "&" => {
                 self.advance();
-                let mut text = p;
+                let mut mutable = false;
                 if matches!(self.peek_text().as_str(), "const" | "mut") {
-                    text.push(' ');
-                    text.push_str(&self.expect_ident()?);
+                    mutable = self.peek_text() == "mut";
+                    self.advance();
                 }
                 let inner = self.parse_type()?;
-                text.push(' ');
-                text.push_str(&inner.name);
-                Ok(Type { name: text })
+                Ok(Type::new(TypeKind::Pointer {
+                    pointee: Box::new(inner),
+                    mutable,
+                    reference: p == "&",
+                }))
             }
             TokenKind::Punct(p) if p == "[" => {
                 self.advance();
                 if self.match_punct("]") {
                     let inner = self.parse_type()?;
-                    Ok(Type { name: format!("[]{}", inner.name) })
+                    Ok(Type::new(TypeKind::Slice { element: Box::new(inner) }))
                 } else {
-                    let length = self.expect_int()?;
+                    let length = self.expect_int()? as usize;
                     self.expect_punct("]")?;
                     let inner = self.parse_type()?;
-                    Ok(Type { name: format!("[{}]{}", length, inner.name) })
+                    Ok(Type::new(TypeKind::Array {
+                        element: Box::new(inner),
+                        length,
+                    }))
                 }
             }
             TokenKind::Ident(name) => {
@@ -342,13 +347,48 @@ impl Parser {
                     self.advance();
                     let inner = self.parse_type()?;
                     self.expect_punct("]")?;
-                    Ok(Type { name: format!("{}[{}]", name, inner.name) })
+                    let space = match name.as_str() {
+                        "phys" => AddressSpace::Phys,
+                        "virt" => AddressSpace::Virt,
+                        "mmio" => AddressSpace::Mmio,
+                        _ => unreachable!(),
+                    };
+                    Ok(Type::new(TypeKind::Address {
+                        space,
+                        element: Box::new(inner),
+                    }))
                 } else {
-                    Ok(Type { name })
+                    Ok(Self::named_or_builtin_type(name))
                 }
             }
             _ => Err(self.error_here("expected type")),
         }
+    }
+
+    fn named_or_builtin_type(name: String) -> Type {
+        let kind = match name.as_str() {
+            "void" => TypeKind::Void,
+            "never" => TypeKind::Never,
+            "bool" => TypeKind::Bool,
+            "i8" => TypeKind::Int { signed: true, bits: 8 },
+            "i16" => TypeKind::Int { signed: true, bits: 16 },
+            "i32" => TypeKind::Int { signed: true, bits: 32 },
+            "i64" => TypeKind::Int { signed: true, bits: 64 },
+            "i128" => TypeKind::Int { signed: true, bits: 128 },
+            "u8" => TypeKind::Int { signed: false, bits: 8 },
+            "u16" => TypeKind::Int { signed: false, bits: 16 },
+            "u32" => TypeKind::Int { signed: false, bits: 32 },
+            "u64" => TypeKind::Int { signed: false, bits: 64 },
+            "u128" => TypeKind::Int { signed: false, bits: 128 },
+            "isize" => TypeKind::Int { signed: true, bits: 64 },
+            "usize" => TypeKind::Int { signed: false, bits: 64 },
+            "f32" => TypeKind::Float { bits: 32 },
+            "f64" => TypeKind::Float { bits: 64 },
+            "char" => TypeKind::Char,
+            "string" => TypeKind::String,
+            _ => TypeKind::Named { name },
+        };
+        Type::new(kind)
     }
 
     fn parse_machine_body(&mut self) -> Result<Vec<MachineBlock>, Error> {
