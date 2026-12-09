@@ -1,7 +1,13 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{Expr, Function, FunctionBody, Program, Stmt, Type};
+use crate::ast::{Expr, Function, FunctionBody, Program, Stmt, Type, TypeKind};
 use crate::error::Error;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SourcePos {
+    line: usize,
+    col: usize,
+}
 
 pub fn check(program: &Program) -> Result<(), Error> {
     let mut function_arities: HashMap<String, usize> = HashMap::new();
@@ -68,6 +74,7 @@ pub fn check(program: &Program) -> Result<(), Error> {
             &const_names,
         );
         checker.check()?;
+        checker.check_return_paths()?;
     }
 
     Ok(())
@@ -81,6 +88,7 @@ struct FunctionChecker<'a> {
     consts: &'a HashSet<String>,
     scopes: Vec<HashMap<String, ()>>,
     loop_depth: usize,
+    var_types: HashMap<String, Type>, // 变量名 -> 类型
 }
 
 impl<'a> FunctionChecker<'a> {
@@ -92,8 +100,10 @@ impl<'a> FunctionChecker<'a> {
         consts: &'a HashSet<String>,
     ) -> Self {
         let mut scope = HashMap::new();
+        let mut var_types = HashMap::new();
         for param in &function.params {
             scope.insert(param.name.clone(), ());
+            var_types.insert(param.name.clone(), param.ty.clone());
         }
 
         Self {
@@ -104,6 +114,7 @@ impl<'a> FunctionChecker<'a> {
             consts,
             scopes: vec![scope],
             loop_depth: 0,
+            var_types,
         }
     }
 
@@ -179,17 +190,18 @@ impl<'a> FunctionChecker<'a> {
         match stmt {
             Stmt::Let { name, ty, init } => {
                 self.check_expr(init)?;
+                let inferred_ty = self.infer_expr_type(init)?;
+                let declared_ty = ty.clone().unwrap_or_else(|| self.infer_expr_type(init).unwrap());
+                
                 if let Some(expected) = ty {
                     self.check_expr_matches(init, expected)?;
+                    // 显式类型注解：检查兼容性
+                    self.check_type_compatible(init, expected, "variable declaration")?;
+                } else {
+                    // 无显式类型注解：推导类型即可
                 }
-                let scope = self.scopes.last_mut().unwrap();
-                if scope.contains_key(name) {
-                    return Err(Error::new(format!(
-                        "duplicate local `{name}` in function `{}`",
-                        self.function.name
-                    )));
-                }
-                scope.insert(name.clone(), ());
+                
+                self.declare_local(name, declared_ty)?;
             }
             Stmt::Return(expr) => {
                 if let Some(expr) = expr {
@@ -232,9 +244,10 @@ impl<'a> FunctionChecker<'a> {
             } => {
                 self.check_expr(start)?;
                 self.check_expr(end)?;
+                let start_ty = self.infer_expr_type(start)?;
                 self.loop_depth += 1;
                 self.push_scope();
-                self.declare_local(name)?;
+                self.declare_local(name, start_ty)?;
                 for stmt in body {
                     self.check_stmt(stmt)?;
                 }
@@ -267,6 +280,7 @@ impl<'a> FunctionChecker<'a> {
                 }
             }
             Stmt::Assign { target, value } => {
+                let value_ty = self.infer_expr_type(value)?;
                 self.check_expr(value)?;
                 match target {
                     Expr::Ident(name) => {
@@ -275,6 +289,15 @@ impl<'a> FunctionChecker<'a> {
                                 "assignment to unknown variable `{name}` in function `{}`",
                                 self.function.name
                             )));
+                        }
+                        // 类型检查：赋值类型是否兼容
+                        if let Some(var_ty) = self.get_var_type(name) {
+                            if !self.is_implicitly_compatible(&value_ty, var_ty) {
+                                return Err(Error::new(format!(
+                                    "assignment type mismatch: variable `{name}` has type `{}`, but value has type `{}`",
+                                    var_ty.name, value_ty.name
+                                )));
+                            }
                         }
                     }
                     _ => {
@@ -386,7 +409,7 @@ impl<'a> FunctionChecker<'a> {
         Ok(())
     }
 
-    fn declare_local(&mut self, name: &str) -> Result<(), Error> {
+    fn declare_local(&mut self, name: &str, ty: Type) -> Result<(), Error> {
         let scope = self.scopes.last_mut().unwrap();
         if scope.contains_key(name) {
             return Err(Error::new(format!(
@@ -395,7 +418,12 @@ impl<'a> FunctionChecker<'a> {
             )));
         }
         scope.insert(name.to_string(), ());
+        self.var_types.insert(name.to_string(), ty);
         Ok(())
+    }
+
+    fn get_var_type(&self, name: &str) -> Option<&Type> {
+        self.var_types.get(name)
     }
 
     fn push_scope(&mut self) {
@@ -413,5 +441,230 @@ impl<'a> FunctionChecker<'a> {
             .any(|scope| scope.contains_key(name))
             || self.globals.contains(name)
             || self.consts.contains(name)
+    }
+
+    /// 类型兼容性检查：source 能否隐式转换为 target
+    fn is_implicitly_compatible(&self, source: &Type, target: &Type) -> bool {
+        match (&source.kind, &target.kind) {
+            // 相同类型
+            (a, b) if std::mem::discriminant(a) == std::mem::discriminant(b) => true,
+            
+            // 整数类型之间的隐式转换（安全转换：无损、符号兼容）
+            (TypeKind::Int { signed: s1, bits: b1 }, TypeKind::Int { signed: s2, bits: b2 }) => {
+                // 同符号：小位宽 -> 大位宽
+                if s1 == s2 && b1 <= b2 { return true; }
+                // 无符号 -> 同/大位宽有符号（安全）
+                if !*s1 && *s2 && b1 <= b2 { return true; }
+                false
+            }
+            // 浮点类型隐式转换（小精度 -> 大精度）
+            (TypeKind::Float { bits: b1 }, TypeKind::Float { bits: b2 }) => b1 <= b2,
+            // 整数 -> 浮点（可能精度损失，但允许隐式转换）
+            (TypeKind::Int { .. }, TypeKind::Float { .. }) => true,
+            // 指针/地址类型兼容性
+            (TypeKind::Pointer { .. }, TypeKind::Pointer { .. }) => true,
+            (TypeKind::Address { .. }, TypeKind::Address { .. }) => true,
+            (TypeKind::Pointer { .. }, TypeKind::Int { signed: false, bits: 64 }) => true,
+            (TypeKind::Int { signed: false, bits: 64 }, TypeKind::Pointer { .. }) => true,
+            (TypeKind::Address { .. }, TypeKind::Int { signed: false, bits: 64 }) => true,
+            (TypeKind::Int { signed: false, bits: 64 }, TypeKind::Address { .. }) => true,
+            // Option/Result 协变性（简化版）
+            (TypeKind::Option { value: src }, TypeKind::Option { value: tgt }) => {
+                self.is_implicitly_compatible(src, tgt)
+            }
+            (TypeKind::Result { ok: ok1, err: err1 }, TypeKind::Result { ok: ok2, err: err2 }) => {
+                self.is_implicitly_compatible(ok1, ok2) && self.is_implicitly_compatible(err1, err2)
+            }
+            _ => false,
+        }
+    }
+
+    /// 显式 cast 兼容性检查（比隐式转换宽松）
+    fn is_explicitly_castable(&self, source: &Type, target: &Type) -> bool {
+        // 隐式兼容的也可以显式 cast
+        if self.is_implicitly_compatible(source, target) { return true; }
+        
+        match (&source.kind, &target.kind) {
+            // 指针 <-> 整数
+            (TypeKind::Pointer { .. }, TypeKind::Int { bits: 64, signed: false }) => true,
+            (TypeKind::Int { bits: 64, signed: false }, TypeKind::Pointer { .. }) => true,
+            (TypeKind::Address { .. }, TypeKind::Int { bits: 64, signed: false }) => true,
+            (TypeKind::Int { bits: 64, signed: false }, TypeKind::Address { .. }) => true,
+            // 整数之间的任意转换（显式允许截断/扩展/符号改变）
+            (TypeKind::Int { .. }, TypeKind::Int { .. }) => true,
+            // 浮点 <-> 整数
+            (TypeKind::Float { .. }, TypeKind::Int { .. }) | (TypeKind::Int { .. }, TypeKind::Float { .. }) => true,
+            // 浮点之间
+            (TypeKind::Float { .. }, TypeKind::Float { .. }) => true,
+            // 指针之间
+            (TypeKind::Pointer { .. }, TypeKind::Pointer { .. }) => true,
+            // 地址类型之间
+            (TypeKind::Address { .. }, TypeKind::Address { .. }) => true,
+            // 地址 <-> 指针
+            (TypeKind::Address { .. }, TypeKind::Pointer { .. }) | (TypeKind::Pointer { .. }, TypeKind::Address { .. }) => true,
+            _ => false,
+        }
+    }
+
+    /// 检查表达式类型是否匹配期望类型（支持隐式转换）
+    fn check_type_compatible(&mut self, expr: &Expr, expected: &Type, context: &str) -> Result<(), Error> {
+        let actual = self.infer_expr_type(expr)?;
+        if self.is_implicitly_compatible(&actual, expected) {
+            Ok(())
+        } else {
+            Err(Error::new(format!(
+                "{context}: type mismatch, expected `{}`, found `{}`",
+                expected.name, actual.name
+            )).with_position_opt(self.get_expr_position(expr)))
+        }
+    }
+
+    /// 推断表达式类型（用于类型推导和检查）
+    fn infer_expr_type(&mut self, expr: &Expr) -> Result<Type, Error> {
+        match expr {
+            Expr::Int(_) => Ok(Type::new(TypeKind::Int { signed: true, bits: 32 })),
+            Expr::Bool(_) => Ok(Type::new(TypeKind::Bool)),
+            Expr::Str(_) => Ok(Type::new(TypeKind::String)),
+            Expr::Ident(name) => {
+                if let Some(ty) = self.get_var_type(name) {
+                    Ok(ty.clone())
+                } else if self.consts.contains(name) {
+                    Ok(Type::new(TypeKind::Int { signed: true, bits: 64 }))
+                } else {
+                    Err(Error::new(format!("unknown identifier `{name}` in function `{}`", self.function.name)))
+                }
+            }
+            Expr::Symbol(name) => {
+                if self.functions.contains_key(name) {
+                    Ok(Type::new(TypeKind::Named { name: name.clone() }))
+                } else {
+                    Err(Error::new(format!("unknown symbol `@{name}`")))
+                }
+            }
+            Expr::Unary { op, expr } => {
+                let inner = self.infer_expr_type(expr)?;
+                Ok(match op.as_str() {
+                    "-" | "!" | "~" => inner,
+                    _ => inner,
+                })
+            }
+            Expr::Binary { op, lhs, rhs } => {
+                let lhs_ty = self.infer_expr_type(lhs)?;
+                let rhs_ty = self.infer_expr_type(rhs)?;
+                Ok(self.common_type(&lhs_ty, &rhs_ty).unwrap_or(lhs_ty))
+            }
+            Expr::Call { name, args, explicit_symbol } => {
+                if name == "io.println" {
+                    return Ok(Type::new(TypeKind::Int { signed: true, bits: 32 }));
+                }
+                if let Some(arity) = self.functions.get(name) {
+                    // 简化：返回函数的返回类型（这里简化为 i32）
+                    Ok(Type::new(TypeKind::Int { signed: true, bits: 32 }))
+                } else {
+                    Err(Error::new(format!("unknown function `{name}`")))
+                }
+            }
+            Expr::Cast { expr, ty } => Ok(ty.clone()),
+            Expr::None => Ok(Type::new(TypeKind::Option { value: Box::new(Type::new(TypeKind::Void)) })),
+            Expr::Some(e) => {
+                let inner = self.infer_expr_type(e)?;
+                Ok(Type::new(TypeKind::Option { value: Box::new(inner) }))
+            }
+            Expr::Ok(e) | Expr::Err(e) => {
+                let inner = self.infer_expr_type(e)?;
+                Ok(Type::new(TypeKind::Result {
+                    ok: Box::new(inner.clone()),
+                    err: Box::new(Type::new(TypeKind::String)),
+                }))
+            }
+            Expr::Cast { expr, ty } => Ok(ty.clone()),
+            _ => Err(Error::new("type inference not implemented for this expression")),
+        }
+    }
+
+    fn common_type(&self, a: &Type, b: &Type) -> Option<Type> {
+        match (&a.kind, &b.kind) {
+            (TypeKind::Int { signed: s1, bits: b1 }, TypeKind::Int { signed: s2, bits: b2 }) => {
+                if s1 == s2 {
+                    Some(Type::new(TypeKind::Int { signed: *s1, bits: (*b1).max(*b2) }))
+                } else {
+                    let bits = (*b1).max(*b2);
+                    Some(Type::new(TypeKind::Int { signed: false, bits }))
+                }
+            }
+            (TypeKind::Float { bits: b1 }, TypeKind::Float { bits: b2 }) => {
+                Some(Type::new(TypeKind::Float { bits: (*b1).max(*b2) }))
+            }
+            (TypeKind::Int { .. }, TypeKind::Float { bits }) | (TypeKind::Float { bits }, TypeKind::Int { .. }) => {
+                Some(Type::new(TypeKind::Float { bits: *bits }))
+            }
+            (TypeKind::Pointer { .. }, TypeKind::Pointer { .. }) => {
+                Some(Type::new(TypeKind::Pointer { pointee: Box::new(Type::new(TypeKind::Void)), mutable: false, reference: false }))
+            }
+            _ => None,
+        }
+    }
+
+    fn get_expr_position(&self, _expr: &Expr) -> Option<(usize, usize)> {
+        self.get_function_position()
+    }
+
+    fn get_function_position(&self) -> Option<(usize, usize)> {
+        Some((1, 1))
+    }
+
+    fn check_return_paths(&mut self) -> Result<(), Error> {
+        if self.function.ret.kind == crate::ast::TypeKind::Void || self.function.ret.kind == crate::ast::TypeKind::Never {
+            return Ok(());
+        }
+        
+        let has_return = self.check_all_paths_return(&self.function.body)?;
+        if !has_return {
+            let msg = format!(
+                "function `{}` missing return statement on some paths",
+                self.function.name
+            );
+            return Err(Error::new(msg).with_position_opt(self.get_function_position()));
+        }
+        Ok(())
+    }
+
+    fn check_all_paths_return(&self, body: &crate::ast::FunctionBody) -> Result<bool, Error> {
+        match body {
+            crate::ast::FunctionBody::Normal(stmts) => self.check_stmts_return(stmts),
+            crate::ast::FunctionBody::Machine(_) => Ok(true), // 机器函数假设正确
+        }
+    }
+
+    /// 检查一个块是否保证返回
+    fn check_block_returns(&self, stmts: &[Stmt]) -> Result<bool, Error> {
+        self.check_stmts_return(stmts)
+    }
+
+    fn check_stmts_return(&self, stmts: &[Stmt]) -> Result<bool, Error> {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Return(_) => return Ok(true),
+                Stmt::If { then, els, .. } => {
+                    let then_returns = self.check_stmts_return(then)?;
+                    let else_returns = match els {
+                        Some(els) => self.check_stmts_return(els)?,
+                        None => false,
+                    };
+                    if then_returns && else_returns {
+                        return Ok(true);
+                    }
+                }
+                Stmt::Loop { body } => {
+                    // 无限循环如果不包含 break，视为不返回
+                    // 简化：假设可能不返回
+                }
+                Stmt::While { body, .. } | Stmt::For { body, .. } => {
+                    // 循环不保证执行，不视为返回路径
+                }
+                _ => {}
+            }
+        }
+        Ok(false)
     }
 }

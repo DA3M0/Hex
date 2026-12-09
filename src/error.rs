@@ -15,6 +15,14 @@ impl Error {
         self.col = Some(col);
         self
     }
+
+    pub fn with_position_opt(mut self, pos: Option<(usize, usize)>) -> Self {
+        if let Some((line, col)) = pos {
+            self.line = Some(line);
+            self.col = Some(col);
+        }
+        self
+    }
 }
 
 impl std::fmt::Display for Error {
