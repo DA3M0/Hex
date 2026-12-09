@@ -339,15 +339,33 @@ impl<'a> FunctionChecker<'a> {
                 self.check_expr(rhs)
             }
             Expr::Call { name, args, .. } => {
-                if name == "io.println" {
+                if name == "io.println" || name == "io.print" {
                     if args.len() > 1 {
-                        return Err(Error::new("io.println takes at most one argument"));
+                        return Err(Error::new(format!("{name} takes at most one argument")));
                     }
                     if let Some(arg) = args.first() {
-                        if !matches!(arg, Expr::Str(_)) {
-                            return Err(Error::new(
-                                "io.println currently supports only string literals",
-                            ));
+                        match arg {
+                            Expr::Str(_) => {}
+                            Expr::Ident(var_name) => {
+                                // Check variable is a string
+                                if let Some(var_type) = self.get_var_type(var_name) {
+                                    if !var_type.is_string() {
+                                        return Err(Error::new(format!(
+                                            "{name} argument must be string, found `{}`",
+                                            var_type.name
+                                        )));
+                                    }
+                                } else {
+                                    return Err(Error::new(format!(
+                                        "unknown variable `{var_name}`"
+                                    )));
+                                }
+                            }
+                            _ => {
+                                return Err(Error::new(format!(
+                                    "{name} only supports string literals and string variables",
+                                )))
+                            }
                         }
                     }
                     return Ok(());
@@ -585,7 +603,7 @@ impl<'a> FunctionChecker<'a> {
                 Ok(self.common_type(&lhs_ty, &rhs_ty).unwrap_or(lhs_ty))
             }
             Expr::Call { name, args, explicit_symbol } => {
-                if name == "io.println" {
+                if name == "io.println" || name == "io.print" {
                     return Ok(Type::new(TypeKind::Int { signed: true, bits: 32 }));
                 }
                 // String operations

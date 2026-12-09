@@ -339,6 +339,42 @@ impl Codegen {
                 self.emit_mov_reg_imm64("rax", 1);
                 self.emit_syscall();
             }
+            "print_var" => {
+                let var = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("print_var requires a variable operand"))?;
+                let has_newline = inst
+                    .operands
+                    .get(1)
+                    .map(|op| matches!(op, Operand::Int(1)))
+                    .unwrap_or(false);
+
+                let var_offset = self.slot_offset(slots[match var {
+                    Operand::Reg(name) => name,
+                    _ => return Err(Error::new("print_var requires register operand")),
+                }]);
+
+                // Load string pointer
+                self.emit_mov_reg_mem("rsi", "rbp", var_offset);
+                // Load string length
+                self.emit_mov_reg_mem("rdx", "rbp", var_offset - 8);
+
+                // write(1, ptr, len)
+                self.emit_mov_reg_imm64("rdi", 1);
+                self.emit_mov_reg_imm64("rax", 1);
+                self.emit_syscall();
+
+                // Print newline if needed
+                if has_newline {
+                    let index = self.intern_string(vec![b'\n']);
+                    self.emit_mov_reg_imm64("rdi", 1);
+                    self.emit_mov_reg_imm64_abs("rsi", index);
+                    self.emit_mov_reg_imm64("rdx", 1);
+                    self.emit_mov_reg_imm64("rax", 1);
+                    self.emit_syscall();
+                }
+            }
             "string_literal" => {
                 let text = match inst.operands.first() {
                     Some(Operand::Str(text)) => text.clone(),

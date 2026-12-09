@@ -353,23 +353,48 @@ impl NormalLowerer {
                 Ok(result)
             }
             Expr::Call { name, args, explicit_symbol } => {
-                if name == "io.println" {
-                    let text = match args.len() {
-                        0 => String::new(),
-                        1 => match args.first() {
-                            Some(Expr::Str(text)) => text.clone(),
-                            Some(_) => {
-                                return Err(Error::new("io.println currently only supports string literals"))
+                if name == "io.println" || name == "io.print" {
+                    let is_println = name == "io.println";
+                    match args.len() {
+                        0 => {
+                            if is_println {
+                                self.emit("print_str", None, vec![Operand::Str(String::new())]);
                             }
-                            None => String::new(),
-                        },
-                        _ => return Err(Error::new("io.println takes at most one string argument")),
-                    };
-
-                    self.emit("print_str", None, vec![Operand::Str(text)]);
-                    let result = self.fresh_temp();
-                    self.emit("const", Some(result.clone()), vec![Operand::Int(0)]);
-                    return Ok(result);
+                            let result = self.fresh_temp();
+                            self.emit("const", Some(result.clone()), vec![Operand::Int(0)]);
+                            return Ok(result);
+                        }
+                        1 => {
+                            match args.first().unwrap() {
+                                Expr::Str(text) => {
+                                    let mut text = text.clone();
+                                    if is_println {
+                                        text.push('\n');
+                                    }
+                                    self.emit("print_str", None, vec![Operand::Str(text)]);
+                                }
+                                Expr::Ident(var_name) => {
+                                    let var = self.locals.get(var_name).cloned().ok_or_else(|| {
+                                        Error::new(format!("unknown variable `{var_name}`"))
+                                    })?;
+                                    self.emit(
+                                        "print_var",
+                                        None,
+                                        vec![Operand::Reg(var), Operand::Int(if is_println { 1 } else { 0 })],
+                                    );
+                                }
+                                _ => {
+                                    return Err(Error::new(
+                                        "io.println/io.print only supports string literals and string variables",
+                                    ))
+                                }
+                            }
+                            let result = self.fresh_temp();
+                            self.emit("const", Some(result.clone()), vec![Operand::Int(0)]);
+                            return Ok(result);
+                        }
+                        _ => return Err(Error::new("io.println/io.print takes at most one argument")),
+                    }
                 }
 
                 // String operations
@@ -469,11 +494,22 @@ impl NormalLowerer {
     fn lower_stmt(&mut self, stmt: &Stmt) -> Result<(), Error> {
         match stmt {
             Stmt::Let { name, init, .. } => {
-                let value = self.eval_expr(init)?;
                 if !self.locals.contains_key(name) {
                     self.locals.insert(name.clone(), name.clone());
                 }
                 let dest = self.locals[name].clone();
+
+                // String literals are stored directly in the destination
+                if let Expr::Str(text) = init {
+                    self.emit(
+                        "string_literal",
+                        Some(dest),
+                        vec![Operand::Str(text.clone())],
+                    );
+                    return Ok(());
+                }
+
+                let value = self.eval_expr(init)?;
                 self.emit("copy", Some(dest), vec![Operand::Reg(value)]);
                 Ok(())
             }
