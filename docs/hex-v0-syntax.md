@@ -140,6 +140,100 @@ hex build kernel.hex --profile bare --target x86_64-bare
 
 最终裸机链接不允许保留未解析的外部符号。`extern` 只声明接口，不代表可以隐式依赖外部运行时。
 
+## 3.1 标准库范围
+
+完整 `std` 不只是低层系统能力，也包括普通应用需要的能力。它大致分为三层：
+
+### 3.1.1 hosted 操作系统能力
+
+这些能力依赖操作系统，只在 `hosted` profile 下完整可用：
+
+| 模块 | 内容 |
+|---|---|
+| `std.io` | stdin、stdout、stderr、print、println |
+| `std.fs` | 文件、目录、路径、元数据 |
+| `std.process` | 参数、环境变量、退出码、子进程 |
+| `std.time` | 系统时间、单调时间、睡眠、计时 |
+| `std.net` | TCP、UDP、地址解析、socket |
+| `std.thread` | 线程、join、线程局部存储 |
+| `std.sync` | Mutex、RwLock、Condvar、channel |
+| `std.ipc` | pipe、共享内存、消息队列、Unix socket |
+
+### 3.1.2 通用数据能力
+
+这些能力主要属于 `core`，但标准库会在其上提供更完整的实现：
+
+| 模块 | 内容 |
+|---|---|
+| `std.string` | 字符串、编码、查找、分割、拼接 |
+| `std.buf` | 字节缓冲区、容量增长、内存回收 |
+| `std.collection` | `Vec`、`Map`、`Set`、`Deque`、`Queue` |
+| `std.fmt` | 格式化、解析、进制转换 |
+| `std.math` | 数学函数、随机数、哈希 |
+
+### 3.1.3 系统与硬件感知能力
+
+这些能力不是所有语言标准库都会默认提供，但对 Hex 的定位很重要：
+
+| 模块 | 内容 |
+|---|---|
+| `std.alloc` | 全局分配器、Arena、Pool、Bump |
+| `std.mem` | 内存布局、对齐、页大小、cache line |
+| `std.cpu` | CPU 拓扑、指令集、NUMA、亲和性 |
+| `std.cache` | cache line、prefetch、flush、locality |
+| `std.perf` | cycle、instruction、cache miss、bench |
+| `std.diag` | backtrace、panic hook、trap handler |
+| `std.elf` | ELF section、symbol、relocation |
+
+`bare` profile 不使用 `std`。裸机下的对应能力会放在 `bare` 和 `arch` 层，例如：
+
+```text
+bare.start
+bare.mem
+bare.interrupt
+bare.mmio
+bare.heap
+bare.device
+
+arch.cpu
+arch.cache
+arch.interrupt
+arch.mmio
+```
+
+## 3.2 最小 std 与完整 std
+
+V0 的“最小 std”优先打通最常用的基础能力：
+
+```text
+std.string
+std.buf
+std.io
+std.fs
+std.process
+std.alloc
+std.time
+std.net
+std.thread
+std.sync
+```
+
+完整 `std` 则在此基础上继续扩展更复杂的模块，例如：
+
+```text
+std.collection
+std.fmt
+std.math
+std.ipc
+std.loader
+std.build
+std.test
+std.diag
+std.perf
+```
+
+这个顺序不代表重要性排序，而是依赖顺序：先有类型、内存、缓冲区和基础 IO，网络、线程和更高级模块才能稳定落地。
+
 ## 4. 词法规则
 
 ### 4.1 标识符与符号

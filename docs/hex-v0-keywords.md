@@ -81,6 +81,18 @@ import std.io as io
 
 `bare` 是编译 profile，不是导入对象。`arch` 也不是普通模块，通过 `target` 和 `require` 声明。
 
+## 3.2 标准库范围
+
+完整 `std` 不只是低层能力，也包括普通应用需要的模块：
+
+| 类别 | 模块 |
+|---|---|
+| hosted 操作系统 | `std.io` `std.fs` `std.process` `std.time` `std.net` `std.thread` `std.sync` `std.ipc` |
+| 通用数据 | `std.string` `std.buf` `std.collection` `std.fmt` `std.math` |
+| 系统与硬件感知 | `std.alloc` `std.mem` `std.cpu` `std.cache` `std.perf` `std.diag` `std.elf` |
+
+`std` 只在 `hosted` 下完整可用。`bare` profile 不导入 `std`；裸机下的启动、内存、中断、MMIO 和设备能力会放在 `bare` 与 `arch` 层。
+
 ## 4. 普通控制流关键字
 
 | 关键字 | 状态 | 含义 | 示例 |
