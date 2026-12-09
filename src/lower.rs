@@ -387,6 +387,12 @@ impl NormalLowerer {
                 );
                 Ok(result)
             }
+            Expr::None => Err(Error::new(
+                "Option and Result expressions are not lowered yet",
+            )),
+            Expr::Some(_) | Expr::Ok(_) | Expr::Err(_) => Err(Error::new(
+                "Option and Result expressions are not lowered yet",
+            )),
             Expr::Field { .. } => Err(Error::new("field expressions are not supported yet")),
             Expr::Index { .. } => Err(Error::new("index expressions are not supported yet")),
         }

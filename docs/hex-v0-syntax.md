@@ -471,6 +471,34 @@ Option[T]
 Result[T, E]
 ```
 
+它们由 `core` 提供，不属于用户自定义泛型。`Option` 表示可能缺失的值；`Result` 表示成功或失败。
+
+```text
+Option[u64]
+Result[u64, string]
+```
+
+核心值构造器：
+
+```text
+none
+some(value)
+ok(value)
+err(value)
+```
+
+例如：
+
+```text
+let maybe: Option[u64] = some(42)
+let empty: Option[u64] = none
+
+let result: Result[u64, string] = ok(1)
+let failed: Result[u64, string] = err("not found")
+```
+
+这些构造器只负责创建核心值；从中取出值需要使用后续 `core` 提供的显式判别接口，而不是异常或隐式解包。
+
 V0 不开放用户自定义泛型类型和泛型函数。
 
 ### 5.7 类型别名
@@ -499,6 +527,8 @@ V0 的核心类型宽度如下：
 | `[]T` | 16 | 8 |
 | `[N]T` | `N * width(T)` | `align(T)` |
 | `string` | 16 | 8 |
+| `Option[T]` | `align_to(8 + width(T), max(8, align(T)))` | `max(8, align(T))` |
+| `Result[T, E]` | `align_to(8 + max(width(T), width(E)), max(8, align(T), align(E)))` | `max(8, align(T), align(E))` |
 
 规则：
 

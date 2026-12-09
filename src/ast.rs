@@ -30,6 +30,13 @@ pub enum TypeKind {
         space: AddressSpace,
         element: Box<Type>,
     },
+    Option {
+        value: Box<Type>,
+    },
+    Result {
+        ok: Box<Type>,
+        err: Box<Type>,
+    },
     Named {
         name: String,
     },
@@ -82,6 +89,8 @@ impl Type {
                 };
                 format!("{space}[{}]", element.name)
             }
+            TypeKind::Option { value } => format!("Option[{}]", value.name),
+            TypeKind::Result { ok, err } => format!("Result[{}, {}]", ok.name, err.name),
             TypeKind::Named { name } => name.clone(),
         }
     }
@@ -98,6 +107,14 @@ impl Type {
             TypeKind::Array { element, length } => element.width() * length,
             TypeKind::Slice { .. } => 16,
             TypeKind::Address { .. } => 8,
+            TypeKind::Option { value } => {
+                let alignment = 8.max(value.alignment());
+                align_to(8 + value.width(), alignment)
+            }
+            TypeKind::Result { ok, err } => {
+                let alignment = 8.max(ok.alignment()).max(err.alignment());
+                align_to(8 + ok.width().max(err.width()), alignment)
+            }
             TypeKind::Named { .. } => 8,
         }
     }
@@ -114,6 +131,8 @@ impl Type {
             TypeKind::Array { element, .. } => element.alignment(),
             TypeKind::Slice { .. } => 8,
             TypeKind::Address { .. } => 8,
+            TypeKind::Option { value } => 8.max(value.alignment()),
+            TypeKind::Result { ok, err } => 8.max(ok.alignment()).max(err.alignment()),
             TypeKind::Named { .. } => 8,
         }
     }
@@ -174,6 +193,14 @@ impl Type {
         matches!(self.kind, TypeKind::Address { .. })
     }
 
+    pub fn is_option(&self) -> bool {
+        matches!(self.kind, TypeKind::Option { .. })
+    }
+
+    pub fn is_result(&self) -> bool {
+        matches!(self.kind, TypeKind::Result { .. })
+    }
+
     pub fn is_scalar(&self) -> bool {
         !self.is_aggregate() && !matches!(self.kind, TypeKind::Named { .. })
     }
@@ -196,6 +223,27 @@ impl Type {
     pub fn element(&self) -> Option<&Type> {
         match &self.kind {
             TypeKind::Array { element, .. } | TypeKind::Slice { element } => Some(element),
+            _ => None,
+        }
+    }
+
+    pub fn option_value(&self) -> Option<&Type> {
+        match &self.kind {
+            TypeKind::Option { value } => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn result_ok(&self) -> Option<&Type> {
+        match &self.kind {
+            TypeKind::Result { ok, .. } => Some(ok),
+            _ => None,
+        }
+    }
+
+    pub fn result_err(&self) -> Option<&Type> {
+        match &self.kind {
+            TypeKind::Result { err, .. } => Some(err),
             _ => None,
         }
     }
@@ -234,6 +282,13 @@ impl Type {
 pub struct Layout {
     pub size: usize,
     pub alignment: usize,
+}
+
+fn align_to(size: usize, alignment: usize) -> usize {
+    if alignment == 0 {
+        return size;
+    }
+    size.div_ceil(alignment) * alignment
 }
 
 #[cfg(test)]
@@ -309,6 +364,43 @@ mod tests {
         assert!(u32.can_cast_to(&f64));
         assert!(ptr.can_cast_to(&int(false, 64)));
         assert!(!u8.can_cast_to(&ptr));
+    }
+
+    #[test]
+    fn option_and_result_layout_round_to_alignment() {
+        let u64 = int(false, 64);
+        let u8 = int(false, 8);
+        let string = Type::new(TypeKind::String);
+
+        let option_u64 = Type::new(TypeKind::Option { value: Box::new(u64.clone()) });
+        assert_eq!(option_u64.layout(), Layout { size: 16, alignment: 8 });
+
+        let option_u8 = Type::new(TypeKind::Option { value: Box::new(u8.clone()) });
+        assert_eq!(option_u8.layout(), Layout { size: 16, alignment: 8 });
+
+        let result = Type::new(TypeKind::Result {
+            ok: Box::new(u64.clone()),
+            err: Box::new(string.clone()),
+        });
+        assert_eq!(result.layout(), Layout { size: 24, alignment: 8 });
+    }
+
+    #[test]
+    fn option_and_result_predicates_expose_inner_types() {
+        let u64 = int(false, 64);
+        let string = Type::new(TypeKind::String);
+
+        let option = Type::new(TypeKind::Option { value: Box::new(u64.clone()) });
+        assert!(option.is_option());
+        assert_eq!(option.option_value(), Some(&u64));
+
+        let result = Type::new(TypeKind::Result {
+            ok: Box::new(u64.clone()),
+            err: Box::new(string.clone()),
+        });
+        assert!(result.is_result());
+        assert_eq!(result.result_ok(), Some(&u64));
+        assert_eq!(result.result_err(), Some(&string));
     }
 }
 
@@ -441,6 +533,10 @@ pub enum Expr {
     Str(String),
     Ident(String),
     Symbol(String),
+    None,
+    Some(Box<Expr>),
+    Ok(Box<Expr>),
+    Err(Box<Expr>),
     Unary {
         op: String,
         expr: Box<Expr>,

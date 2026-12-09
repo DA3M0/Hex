@@ -357,6 +357,21 @@ impl Parser {
                         space,
                         element: Box::new(inner),
                     }))
+                } else if matches!(name.as_str(), "Option" | "Result") && self.check_punct("[") {
+                    self.advance();
+                    let first = self.parse_type()?;
+                    if name == "Option" {
+                        self.expect_punct("]")?;
+                        Ok(Type::new(TypeKind::Option { value: Box::new(first) }))
+                    } else {
+                        self.expect_punct(",")?;
+                        let second = self.parse_type()?;
+                        self.expect_punct("]")?;
+                        Ok(Type::new(TypeKind::Result {
+                            ok: Box::new(first),
+                            err: Box::new(second),
+                        }))
+                    }
                 } else {
                     Ok(Self::named_or_builtin_type(name))
                 }
@@ -791,6 +806,26 @@ impl Parser {
                 match name.as_str() {
                     "true" => Ok(Expr::Bool(true)),
                     "false" => Ok(Expr::Bool(false)),
+                    "none" => Ok(Expr::None),
+                    "some" | "ok" | "err" => {
+                        if !self.check_punct("(") {
+                            return Err(self.error_here(&format!(
+                                "`{name}` requires exactly one argument"
+                            )));
+                        }
+                        let args = self.parse_expr_args()?;
+                        if args.len() != 1 {
+                            return Err(self.error_here(&format!(
+                                "`{name}` requires exactly one argument"
+                            )));
+                        }
+                        let value = Box::new(args.into_iter().next().unwrap());
+                        Ok(match name.as_str() {
+                            "some" => Expr::Some(value),
+                            "ok" => Expr::Ok(value),
+                            _ => Expr::Err(value),
+                        })
+                    }
                     _ => {
                         if self.check_punct("(") {
                             let args = self.parse_expr_args()?;
@@ -951,5 +986,53 @@ impl Parser {
     fn error_here(&self, msg: &str) -> Error {
         let token = self.peek();
         Error::new(msg).with_position(token.line, token.col)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_option_and_result_types() {
+        let tokens = tokenize("Option[u64] Result[u64, string]").unwrap();
+        let mut parser = Parser { tokens, pos: 0 };
+
+        let option = parser.parse_type().unwrap();
+        assert_eq!(
+            option.kind,
+            TypeKind::Option {
+                value: Box::new(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+            }
+        );
+        assert_eq!(option.name, "Option[u64]");
+
+        parser.skip_newlines();
+        let result = parser.parse_type().unwrap();
+        assert_eq!(
+            result.kind,
+            TypeKind::Result {
+                ok: Box::new(Type::new(TypeKind::Int { signed: false, bits: 64 })),
+                err: Box::new(Type::new(TypeKind::String)),
+            }
+        );
+        assert_eq!(result.name, "Result[u64, string]");
+    }
+
+    #[test]
+    fn parses_option_and_result_constructors() {
+        let tokens = tokenize("none some(42) ok(7) err(\"bad\")").unwrap();
+        let mut parser = Parser { tokens, pos: 0 };
+
+        assert!(matches!(parser.parse_expr(0).unwrap(), Expr::None));
+
+        let expr = parser.parse_expr(0).unwrap();
+        assert!(matches!(expr, Expr::Some(inner) if matches!(*inner, Expr::Int(42))));
+
+        let expr = parser.parse_expr(0).unwrap();
+        assert!(matches!(expr, Expr::Ok(inner) if matches!(*inner, Expr::Int(7))));
+
+        let expr = parser.parse_expr(0).unwrap();
+        assert!(matches!(expr, Expr::Err(inner) if matches!(*inner, Expr::Str(ref text) if text == "bad")));
     }
 }

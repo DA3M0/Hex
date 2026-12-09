@@ -118,10 +118,5 @@ pub fn lower_source(source: &str) -> Result<crate::mir::Module, Error> {
 
 pub fn check_source(source: &str) -> Result<(), Error> {
     let program = parse(source)?;
-    checker::check(&program)?;
-    let module = lower(&program)?;
-    if module.entry.is_none() {
-        return Err(Error::new("program has no entry function"));
-    }
-    Ok(())
+    checker::check(&program)
 }

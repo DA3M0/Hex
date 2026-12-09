@@ -271,8 +271,12 @@ V0 规定的硬件操作形式包括：
 | `void` | 无返回值 |
 | `never` | 不会正常返回 |
 | `string` | `hosted` 标准库提供、内存由显式接口管理的 UTF-8 字符串 |
-| `Option` | 可选值构造器 |
-| `Result` | 成功或错误结果构造器 |
+| `Option` | 可选值类型构造器 | `Option[u64]` |
+| `Result` | 成功或错误结果类型构造器 | `Result[u64, string]` |
+| `none` | 空值构造器 | `let x: Option[u64] = none` |
+| `some` | 有值构造器 | `some(42)` |
+| `ok` | 成功构造器 | `ok(1)` |
+| `err` | 失败构造器 | `err("failed")` |
 
 数组、切片、指针和引用使用类型语法，不使用额外关键字：
 

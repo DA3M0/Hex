@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{Expr, Function, FunctionBody, Program, Stmt};
+use crate::ast::{Expr, Function, FunctionBody, Program, Stmt, Type};
 use crate::error::Error;
 
 pub fn check(program: &Program) -> Result<(), Error> {
@@ -177,8 +177,11 @@ impl<'a> FunctionChecker<'a> {
 
     fn check_stmt(&mut self, stmt: &Stmt) -> Result<(), Error> {
         match stmt {
-            Stmt::Let { name, init, .. } => {
+            Stmt::Let { name, ty, init } => {
                 self.check_expr(init)?;
+                if let Some(expected) = ty {
+                    self.check_expr_matches(init, expected)?;
+                }
                 let scope = self.scopes.last_mut().unwrap();
                 if scope.contains_key(name) {
                     return Err(Error::new(format!(
@@ -191,6 +194,7 @@ impl<'a> FunctionChecker<'a> {
             Stmt::Return(expr) => {
                 if let Some(expr) = expr {
                     self.check_expr(expr)?;
+                    self.check_expr_matches(expr, &self.function.ret)?;
                 }
             }
             Stmt::If { cond, then, els } => {
@@ -343,9 +347,43 @@ impl<'a> FunctionChecker<'a> {
                 Ok(())
             }
             Expr::Cast { expr, .. } => self.check_expr(expr),
+            Expr::None => Ok(()),
+            Expr::Some(expr) | Expr::Ok(expr) | Expr::Err(expr) => self.check_expr(expr),
             Expr::Field { .. } => Err(Error::new("field expressions are not supported yet")),
             Expr::Index { .. } => Err(Error::new("index expressions are not supported yet")),
         }
+    }
+
+    fn check_expr_matches(&self, expr: &Expr, expected: &Type) -> Result<(), Error> {
+        match expr {
+            Expr::None => {
+                if !expected.is_option() {
+                    return Err(Error::new(format!(
+                        "`none` requires Option, found `{}` in function `{}`",
+                        expected.name, self.function.name
+                    )));
+                }
+            }
+            Expr::Some(_) => {
+                if !expected.is_option() {
+                    return Err(Error::new(format!(
+                        "`some` requires Option, found `{}` in function `{}`",
+                        expected.name, self.function.name
+                    )));
+                }
+            }
+            Expr::Ok(_) | Expr::Err(_) => {
+                if !expected.is_result() {
+                    return Err(Error::new(format!(
+                        "`ok` / `err` require Result, found `{}` in function `{}`",
+                        expected.name, self.function.name
+                    )));
+                }
+            }
+            _ => {}
+        }
+
+        Ok(())
     }
 
     fn declare_local(&mut self, name: &str) -> Result<(), Error> {
