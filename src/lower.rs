@@ -275,7 +275,15 @@ impl NormalLowerer {
                 }
             }
             Expr::Symbol(_) => Err(Error::new("symbol expressions are not supported yet")),
-            Expr::Str(_) => Err(Error::new("string expressions are not supported yet")),
+            Expr::Str(text) => {
+                let temp = self.fresh_temp();
+                self.emit(
+                    "string_literal",
+                    Some(temp.clone()),
+                    vec![Operand::Str(text.clone())],
+                );
+                Ok(temp)
+            }
             Expr::Unary { op, expr } => {
                 let value = self.eval_expr(expr)?;
                 let result = self.fresh_temp();
@@ -362,6 +370,66 @@ impl NormalLowerer {
                     let result = self.fresh_temp();
                     self.emit("const", Some(result.clone()), vec![Operand::Int(0)]);
                     return Ok(result);
+                }
+
+                // String operations
+                if name.starts_with("string.") {
+                    let result = self.fresh_temp();
+                    match name.as_str() {
+                        "string.len" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("string.len takes exactly one argument"));
+                            }
+                            let s = self.eval_expr(&args[0])?;
+                            self.emit(
+                                "string_len",
+                                Some(result.clone()),
+                                vec![Operand::Reg(s)],
+                            );
+                            return Ok(result);
+                        }
+                        "string.concat" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("string.concat takes exactly two arguments"));
+                            }
+                            let s = self.eval_expr(&args[0])?;
+                            let other = self.eval_expr(&args[1])?;
+                            self.emit(
+                                "string_concat",
+                                Some(result.clone()),
+                                vec![Operand::Reg(s), Operand::Reg(other)],
+                            );
+                            return Ok(result);
+                        }
+                        "string.byte_at" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("string.byte_at takes exactly two arguments"));
+                            }
+                            let s = self.eval_expr(&args[0])?;
+                            let index = self.eval_expr(&args[1])?;
+                            self.emit(
+                                "string_byte_at",
+                                Some(result.clone()),
+                                vec![Operand::Reg(s), Operand::Reg(index)],
+                            );
+                            return Ok(result);
+                        }
+                        "string.slice" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("string.slice takes exactly three arguments"));
+                            }
+                            let s = self.eval_expr(&args[0])?;
+                            let start = self.eval_expr(&args[1])?;
+                            let end = self.eval_expr(&args[2])?;
+                            self.emit(
+                                "string_slice",
+                                Some(result.clone()),
+                                vec![Operand::Reg(s), Operand::Reg(start), Operand::Reg(end)],
+                            );
+                            return Ok(result);
+                        }
+                        _ => return Err(Error::new(format!("unknown string operation `{name}`"))),
+                    }
                 }
 
                 let mut operands = Vec::new();

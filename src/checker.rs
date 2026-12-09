@@ -353,6 +353,37 @@ impl<'a> FunctionChecker<'a> {
                     return Ok(());
                 }
 
+                // String operations
+                if name.starts_with("string.") {
+                    return match name.as_str() {
+                        "string.len" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("string.len takes exactly one argument"));
+                            }
+                            Ok(())
+                        }
+                        "string.concat" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("string.concat takes exactly two arguments"));
+                            }
+                            Ok(())
+                        }
+                        "string.byte_at" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("string.byte_at takes exactly two arguments"));
+                            }
+                            Ok(())
+                        }
+                        "string.slice" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("string.slice takes exactly three arguments"));
+                            }
+                            Ok(())
+                        }
+                        _ => Err(Error::new(format!("unknown string operation `{name}`"))),
+                    };
+                }
+
                 let arity = self
                     .functions
                     .get(name)
@@ -556,6 +587,36 @@ impl<'a> FunctionChecker<'a> {
             Expr::Call { name, args, explicit_symbol } => {
                 if name == "io.println" {
                     return Ok(Type::new(TypeKind::Int { signed: true, bits: 32 }));
+                }
+                // String operations
+                if name.starts_with("string.") {
+                    return match name.as_str() {
+                        "string.len" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("string.len takes exactly one argument"));
+                            }
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "string.concat" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("string.concat takes exactly two arguments"));
+                            }
+                            Ok(Type::new(TypeKind::String))
+                        }
+                        "string.byte_at" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("string.byte_at takes exactly two arguments"));
+                            }
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 8 }))
+                        }
+                        "string.slice" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("string.slice takes exactly three arguments"));
+                            }
+                            Ok(Type::new(TypeKind::ByteSlice))
+                        }
+                        _ => Err(Error::new(format!("unknown string operation `{name}`"))),
+                    };
                 }
                 if let Some(arity) = self.functions.get(name) {
                     // 简化：返回函数的返回类型（这里简化为 i32）

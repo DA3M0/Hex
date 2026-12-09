@@ -339,6 +339,119 @@ impl Codegen {
                 self.emit_mov_reg_imm64("rax", 1);
                 self.emit_syscall();
             }
+            "string_literal" => {
+                let text = match inst.operands.first() {
+                    Some(Operand::Str(text)) => text.clone(),
+                    _ => return Err(Error::new("string_literal requires a string operand")),
+                };
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("string_literal requires destination"))?;
+                let bytes = text.into_bytes();
+                let index = self.intern_string(bytes);
+                let offset = self.slot_offset(slots[&dest]);
+                // Store string pointer
+                self.emit_mov_reg_imm64_abs("rax", index);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+                // Store string length
+                self.emit_mov_reg_imm64("rax", self.strings[index].len() as i64);
+                self.emit_mov_mem_reg("rbp", offset - 8, "rax");
+            }
+            "string_len" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("string_len requires destination"))?;
+                let s = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("string_len requires string operand"))?;
+                let s_offset = self.slot_offset(slots[match s {
+                    Operand::Reg(name) => name,
+                    _ => return Err(Error::new("string_len requires register operand")),
+                }]);
+                // Load string length
+                self.emit_mov_reg_mem("rax", "rbp", s_offset - 8);
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "string_concat" => {
+                // Simple implementation: return first string for now
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("string_concat requires destination"))?;
+                let s = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("string_concat requires string operand"))?;
+                let s_offset = self.slot_offset(slots[match s {
+                    Operand::Reg(name) => name,
+                    _ => return Err(Error::new("string_concat requires register operand")),
+                }]);
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_reg_mem("rax", "rbp", s_offset);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+                self.emit_mov_reg_mem("rax", "rbp", s_offset - 8);
+                self.emit_mov_mem_reg("rbp", offset - 8, "rax");
+            }
+            "string_byte_at" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("string_byte_at requires destination"))?;
+                let s = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("string_byte_at requires string operand"))?;
+                let index = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("string_byte_at requires index operand"))?;
+                let s_offset = self.slot_offset(slots[match s {
+                    Operand::Reg(name) => name,
+                    _ => return Err(Error::new("string_byte_at requires register operand")),
+                }]);
+                self.load_operand(index, "rcx", slots)?;
+                self.emit_mov_reg_mem("rax", "rbp", s_offset);
+                self.emit_mov_reg_mem("rax", "rax", 0);
+                // rax = base, rcx = index; load byte
+                self.emit_bytes(&[0x0f, 0xb6, 0x04, 0x08]); // movzx eax, byte ptr [rax + rcx*1]
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "string_slice" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("string_slice requires destination"))?;
+                let s = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("string_slice requires string operand"))?;
+                let start = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("string_slice requires start operand"))?;
+                let end = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("string_slice requires end operand"))?;
+                let s_offset = self.slot_offset(slots[match s {
+                    Operand::Reg(name) => name,
+                    _ => return Err(Error::new("string_slice requires register operand")),
+                }]);
+                self.load_operand(start, "rcx", slots)?;
+                self.emit_mov_reg_mem("rax", "rbp", s_offset);
+                self.emit_bytes(&[0x48, 0x01, 0xc8]); // add rax, rcx
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+                self.load_operand(end, "rcx", slots)?;
+                self.emit_mov_reg_mem("rax", "rbp", s_offset - 8);
+                self.emit_bytes(&[0x48, 0x29, 0xc8]); // sub rax, rcx
+                self.emit_mov_mem_reg("rbp", offset - 8, "rax");
+            }
             "trap" | "unreachable" => {
                 self.emit_bytes(&[0x0f, 0x0b]);
             }

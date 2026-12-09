@@ -329,8 +329,14 @@ impl Parser {
             TokenKind::Punct(p) if p == "[" => {
                 self.advance();
                 if self.match_punct("]") {
-                    let inner = self.parse_type()?;
-                    Ok(Type::new(TypeKind::Slice { element: Box::new(inner) }))
+                    // Check if it's []u8 (byte slice)
+                    if self.peek_text() == "u8" {
+                        self.advance();
+                        Ok(Type::new(TypeKind::ByteSlice))
+                    } else {
+                        let inner = self.parse_type()?;
+                        Ok(Type::new(TypeKind::Slice { element: Box::new(inner) }))
+                    }
                 } else {
                     let length = self.expect_int()? as usize;
                     self.expect_punct("]")?;
@@ -754,16 +760,22 @@ impl Parser {
                     let name = self.expect_ident()?;
                     if self.check_punct("(") {
                         let args = self.parse_expr_args()?;
-                        let base_name = match expr {
-                            Expr::Ident(base) => base,
-                            Expr::Symbol(base) => base,
-                            _ => return Err(self.error_here("method calls are not supported yet")),
+                        let base_name = match &expr {
+                            Expr::Ident(base) => base.clone(),
+                            Expr::Symbol(base) => base.clone(),
+                            _ => {
+                                return Err(self.error_here(
+                                    "method calls are not supported; use function calls like string.len(s)",
+                                ))
+                            }
                         };
                         expr = Expr::Call {
                             name: format!("{base_name}.{name}"),
                             args,
                             explicit_symbol: false,
                         };
+                    } else if self.check_punct("(") {
+                        return Err(self.error_here("unexpected token after field access"));
                     } else {
                         expr = Expr::Field { base: Box::new(expr), name };
                     }

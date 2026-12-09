@@ -37,6 +37,7 @@ pub enum TypeKind {
         ok: Box<Type>,
         err: Box<Type>,
     },
+    ByteSlice,
     Named {
         name: String,
     },
@@ -69,6 +70,7 @@ impl Type {
             TypeKind::Float { bits } => format!("f{bits}"),
             TypeKind::Char => "char".to_string(),
             TypeKind::String => "string".to_string(),
+            TypeKind::ByteSlice => "[]u8".to_string(),
             TypeKind::Pointer { pointee, mutable, reference } => {
                 let prefix = if *reference {
                     if *mutable { "&mut " } else { "&" }
@@ -106,6 +108,7 @@ impl Type {
             TypeKind::Pointer { .. } => 8,
             TypeKind::Array { element, length } => element.width() * length,
             TypeKind::Slice { .. } => 16,
+            TypeKind::ByteSlice => 16,
             TypeKind::Address { .. } => 8,
             TypeKind::Option { value } => {
                 let alignment = 8.max(value.alignment());
@@ -130,6 +133,7 @@ impl Type {
             TypeKind::Pointer { .. } => 8,
             TypeKind::Array { element, .. } => element.alignment(),
             TypeKind::Slice { .. } => 8,
+            TypeKind::ByteSlice => 8,
             TypeKind::Address { .. } => 8,
             TypeKind::Option { value } => 8.max(value.alignment()),
             TypeKind::Result { ok, err } => 8.max(ok.alignment()).max(err.alignment()),
@@ -179,6 +183,10 @@ impl Type {
 
     pub fn is_string(&self) -> bool {
         matches!(self.kind, TypeKind::String)
+    }
+
+    pub fn is_byte_slice(&self) -> bool {
+        matches!(self.kind, TypeKind::ByteSlice)
     }
 
     pub fn is_array(&self) -> bool {
