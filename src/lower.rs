@@ -417,10 +417,27 @@ impl NormalLowerer {
                             if args.len() != 2 {
                                 return Err(Error::new("string.concat takes exactly two arguments"));
                             }
+                            // Heap-less V0: only compile-time literals can be concatenated.
+                            // Runtime values need an allocator, which arrives with std heap.
+                            let (left, right) = match (&args[0], &args[1]) {
+                                (Expr::Str(left), Expr::Str(right)) => (left, right),
+                                _ => {
+                                    return Err(Error::new(
+                                        "string.concat currently concatenates two string literals only; runtime concatenation needs a heap allocator, which is not available yet",
+                                    ))
+                                }
+                            };
+                            let merged = format!("{left}{right}");
+                            return self.eval_expr(&Expr::Str(merged));
+                        }
+                        "string.eq" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("string.eq takes exactly two arguments"));
+                            }
                             let s = self.eval_expr(&args[0])?;
                             let other = self.eval_expr(&args[1])?;
                             self.emit(
-                                "string_concat",
+                                "string_eq",
                                 Some(result.clone()),
                                 vec![Operand::Reg(s), Operand::Reg(other)],
                             );

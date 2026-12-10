@@ -384,6 +384,17 @@ impl<'a> FunctionChecker<'a> {
                             if args.len() != 2 {
                                 return Err(Error::new("string.concat takes exactly two arguments"));
                             }
+                            if !matches!(&args[0], Expr::Str(_)) || !matches!(&args[1], Expr::Str(_)) {
+                                return Err(Error::new(
+                                    "string.concat currently concatenates two string literals only; runtime concatenation needs a heap allocator, which is not available yet",
+                                ));
+                            }
+                            Ok(())
+                        }
+                        "string.eq" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("string.eq takes exactly two arguments"));
+                            }
                             Ok(())
                         }
                         "string.byte_at" => {
@@ -619,7 +630,18 @@ impl<'a> FunctionChecker<'a> {
                             if args.len() != 2 {
                                 return Err(Error::new("string.concat takes exactly two arguments"));
                             }
+                            if !matches!(&args[0], Expr::Str(_)) || !matches!(&args[1], Expr::Str(_)) {
+                                return Err(Error::new(
+                                    "string.concat currently concatenates two string literals only; runtime concatenation needs a heap allocator, which is not available yet",
+                                ));
+                            }
                             Ok(Type::new(TypeKind::String))
+                        }
+                        "string.eq" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("string.eq takes exactly two arguments"));
+                            }
+                            Ok(Type::new(TypeKind::Bool))
                         }
                         "string.byte_at" => {
                             if args.len() != 2 {
@@ -631,7 +653,7 @@ impl<'a> FunctionChecker<'a> {
                             if args.len() != 3 {
                                 return Err(Error::new("string.slice takes exactly three arguments"));
                             }
-                            Ok(Type::new(TypeKind::ByteSlice))
+                            Ok(Type::new(TypeKind::String))
                         }
                         _ => Err(Error::new(format!("unknown string operation `{name}`"))),
                     };

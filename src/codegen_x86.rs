@@ -58,6 +58,7 @@ struct Codegen {
     global_offsets: Vec<usize>,
     global_index: HashMap<String, usize>,
     global_fixups: Vec<(usize, String)>,
+    temp_seq: usize,
 }
 
 struct Fixup {
@@ -83,7 +84,14 @@ impl Codegen {
             global_offsets: Vec::new(),
             global_index: HashMap::new(),
             global_fixups: Vec::new(),
+            temp_seq: 0,
         }
+    }
+
+    fn fresh_temp_label(&mut self, tag: &str) -> String {
+        let label = format!("tmp{}/{}", self.temp_seq, tag);
+        self.temp_seq += 1;
+        label
     }
 
     fn compile_module(&mut self, module: &Module) -> Result<(), Error> {
@@ -102,31 +110,38 @@ impl Codegen {
 
     fn compile_function(&mut self, function: &Function) -> Result<(), Error> {
         let mut slots: HashMap<String, usize> = HashMap::new();
+        let mut widths: HashMap<String, usize> = HashMap::new();
+        let mut next_index = 0usize;
 
         for param in &function.params {
-            slots.insert(param.name.clone(), slots.len());
+            slots.insert(param.name.clone(), next_index);
+            widths.insert(param.name.clone(), 1);
+            next_index += 1;
         }
 
         for block in &function.blocks {
             for inst in &block.insts {
                 if let Some(dest) = &inst.dest {
                     if !slots.contains_key(dest) {
-                        let next = slots.len();
-                        slots.insert(dest.clone(), next);
+                        let width = inst_dest_width(inst, &widths);
+                        widths.insert(dest.clone(), width);
+                        slots.insert(dest.clone(), next_index);
+                        next_index += width;
                     }
                 }
                 for operand in &inst.operands {
                     if let Operand::Reg(name) = operand {
                         if !slots.contains_key(name) {
-                            let next = slots.len();
-                            slots.insert(name.clone(), next);
+                            widths.insert(name.clone(), 1);
+                            slots.insert(name.clone(), next_index);
+                            next_index += 1;
                         }
                     }
                 }
             }
         }
 
-        let frame_size = ((slots.len() * 8 + 15) / 16) * 16;
+        let frame_size = ((next_index * 8 + 15) / 16) * 16;
 
         self.emit_label(&format!("fn/{}", function.name));
         self.emit_push("rbp");
@@ -150,7 +165,7 @@ impl Codegen {
         for block in &function.blocks {
             self.emit_label(&format!("{}/{}", function.name, block.label));
             for inst in &block.insts {
-                self.compile_inst(function, inst, &slots)?;
+                self.compile_inst(function, inst, &slots, &widths)?;
             }
         }
 
@@ -166,6 +181,7 @@ impl Codegen {
         function: &Function,
         inst: &Inst,
         slots: &HashMap<String, usize>,
+        widths: &HashMap<String, usize>,
     ) -> Result<(), Error> {
         match inst.op.as_str() {
             "const" => {
@@ -214,6 +230,14 @@ impl Codegen {
                 self.load_operand(source, "rax", slots)?;
                 let offset = self.slot_offset(slots[&dest]);
                 self.emit_mov_mem_reg("rbp", offset, "rax");
+                // Wide values (string = ptr + len) also copy their trailing qword.
+                if let Operand::Reg(name) = source {
+                    if *widths.get(name).unwrap_or(&1) > 1 {
+                        let src_offset = self.slot_offset(slots[name]);
+                        self.emit_mov_reg_mem("rcx", "rbp", src_offset - 8);
+                        self.emit_mov_mem_reg("rbp", offset - 8, "rcx");
+                    }
+                }
             }
             "cast" => {
                 let dest = inst
@@ -415,26 +439,6 @@ impl Codegen {
                 let offset = self.slot_offset(slots[&dest]);
                 self.emit_mov_mem_reg("rbp", offset, "rax");
             }
-            "string_concat" => {
-                // Simple implementation: return first string for now
-                let dest = inst
-                    .dest
-                    .clone()
-                    .ok_or_else(|| Error::new("string_concat requires destination"))?;
-                let s = inst
-                    .operands
-                    .first()
-                    .ok_or_else(|| Error::new("string_concat requires string operand"))?;
-                let s_offset = self.slot_offset(slots[match s {
-                    Operand::Reg(name) => name,
-                    _ => return Err(Error::new("string_concat requires register operand")),
-                }]);
-                let offset = self.slot_offset(slots[&dest]);
-                self.emit_mov_reg_mem("rax", "rbp", s_offset);
-                self.emit_mov_mem_reg("rbp", offset, "rax");
-                self.emit_mov_reg_mem("rax", "rbp", s_offset - 8);
-                self.emit_mov_mem_reg("rbp", offset - 8, "rax");
-            }
             "string_byte_at" => {
                 let dest = inst
                     .dest
@@ -454,8 +458,7 @@ impl Codegen {
                 }]);
                 self.load_operand(index, "rcx", slots)?;
                 self.emit_mov_reg_mem("rax", "rbp", s_offset);
-                self.emit_mov_reg_mem("rax", "rax", 0);
-                // rax = base, rcx = index; load byte
+                // rax = base pointer, rcx = index; load byte
                 self.emit_bytes(&[0x0f, 0xb6, 0x04, 0x08]); // movzx eax, byte ptr [rax + rcx*1]
                 let offset = self.slot_offset(slots[&dest]);
                 self.emit_mov_mem_reg("rbp", offset, "rax");
@@ -490,6 +493,62 @@ impl Codegen {
                 self.emit_mov_reg_mem("rax", "rbp", s_offset - 8);
                 self.emit_bytes(&[0x48, 0x29, 0xc8]); // sub rax, rcx
                 self.emit_mov_mem_reg("rbp", offset - 8, "rax");
+            }
+            "string_eq" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("string_eq requires destination"))?;
+                let a = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("string_eq requires left string operand"))?;
+                let b = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("string_eq requires right string operand"))?;
+                let a_offset = self.slot_offset(slots[match a {
+                    Operand::Reg(name) => name,
+                    _ => return Err(Error::new("string_eq requires register operand")),
+                }]);
+                let b_offset = self.slot_offset(slots[match b {
+                    Operand::Reg(name) => name,
+                    _ => return Err(Error::new("string_eq requires register operand")),
+                }]);
+                let ne = self.fresh_temp_label("str_eq/ne");
+                let equal = self.fresh_temp_label("str_eq/eq");
+                let done = self.fresh_temp_label("str_eq/done");
+                let loop_label = self.fresh_temp_label("str_eq/loop");
+
+                // Lengths must match first.
+                self.emit_mov_reg_mem("r11", "rbp", a_offset - 8);
+                self.emit_mov_reg_mem("rcx", "rbp", b_offset - 8);
+                self.emit_cmp_reg_reg("r11", "rcx");
+                self.emit_jcc(0x95, &ne); // jne
+
+                self.emit_mov_reg_mem("r8", "rbp", a_offset);
+                self.emit_mov_reg_mem("r9", "rbp", b_offset);
+                self.emit_xor_reg_reg("r10", "r10");
+                self.emit_label(&loop_label);
+                self.emit_cmp_reg_reg("r10", "r11");
+                self.emit_jcc(0x93, &equal); // jae: index reached length
+                self.emit_bytes(&[0x43, 0x0f, 0xb6, 0x04, 0x10]); // movzx eax, byte [r8 + r10*1]
+                self.emit_bytes(&[0x43, 0x0f, 0xb6, 0x0c, 0x11]); // movzx ecx, byte [r9 + r10*1]
+                self.emit_bytes(&[0x39, 0xc8]); // cmp eax, ecx
+                self.emit_jcc(0x95, &ne); // jne
+                self.emit_bytes(&[0x49, 0xff, 0xc2]); // inc r10
+                self.emit_jmp(&loop_label);
+
+                self.emit_label(&ne);
+                self.emit_mov_reg_imm64("rax", 0);
+                self.emit_jmp(&done);
+
+                self.emit_label(&equal);
+                self.emit_mov_reg_imm64("rax", 1);
+
+                self.emit_label(&done);
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
             }
             "trap" | "unreachable" => {
                 self.emit_bytes(&[0x0f, 0x0b]);
@@ -1066,6 +1125,19 @@ fn reg_code(reg: &str) -> u8 {
         "r14" => 14,
         "r15" => 15,
         _ => panic!("unsupported register `{reg}`"),
+    }
+}
+
+/// Stack slots occupied by an instruction's destination, in qwords.
+/// Strings occupy two slots (pointer + length); everything else one.
+fn inst_dest_width(inst: &Inst, widths: &HashMap<String, usize>) -> usize {
+    match inst.op.as_str() {
+        "string_literal" | "string_slice" => 2,
+        "copy" => match inst.operands.first() {
+            Some(Operand::Reg(source)) => *widths.get(source).unwrap_or(&1),
+            _ => 1,
+        },
+        _ => 1,
     }
 }
 

@@ -1,0 +1,41 @@
+module string_ops
+target x86_64
+
+entry func @main() -> i32 {
+    let hello: string = "hello"
+    let world: string = "world"
+
+    // len / byte_at / slice
+    let len: u64 = string.len(hello)
+    let first: u8 = string.byte_at(hello, 0)
+    let mid: string = string.slice(hello, 1, 3)
+
+    // compile-time concat (no heap required)
+    let joined: string = string.concat("hi ", "there")
+
+    // runtime equality
+    let same: bool = string.eq(hello, world)
+    let same_self: bool = string.eq(hello, hello)
+
+    io.println(hello)
+    io.println(joined)
+    io.println(mid)
+
+    if same {
+        io.println("equal")
+        return 1
+    }
+
+    if same_self {
+        io.println("equal to itself")
+        return 0
+    }
+
+    // Keep variables used so the checker does not warn.
+    let unused_check: u64 = len + first as u64
+    if unused_check == 999 {
+        return 2
+    }
+
+    return 0
+}
