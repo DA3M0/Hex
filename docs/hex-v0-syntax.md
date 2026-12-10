@@ -268,6 +268,24 @@ V0 中 `string` 按 16 字节视图表示：指针 + 长度。字符串字面量
 - `environ` 需要遍历环境变量块并比较键名，同样需堆分配器支持。
 - 退出码为 `i32`（传给内核的 8 位低字节），V0 中按 `u64` 接受并在 syscall 时截断。
 
+### 3.5 V0 已实现的 std.fs 子集
+
+已实现：
+
+- `std.fs.open(path: string, mode: u64) -> Result[u64, string]`：打开文件，返回文件描述符或错误。当前使用占位长度 4096，真实文件读写需要缓冲区支持（待 Step 9 `std.buf`/`std.alloc`）。
+- `std.fs.read(fd: u64, buf: string) -> Result[u64, string]`：读取文件到缓冲区（string 视图作为缓冲区），返回读取字节数。
+- `std.fs.write(fd: u64, buf: string) -> Result[u64, string]`：写入缓冲区到文件，返回写入字节数。
+- `std.fs.close(fd: u64) -> Result[void, string]`：关闭文件描述符。
+- `std.fs.seek(fd: u64, offset: i64, whence: u64) -> Result[u64, string]`：移动文件偏移量，返回新偏移。
+
+当前限制与计划：
+
+- 文件描述符为 `u64` 句柄，直接映射 Linux fd。
+- 缓冲区使用 `string` 视图（ptr+len），读写长度当前硬编码为 4096；真实长度需配合 `std.buf` 或 `std.alloc` 实现。
+- `open` 的 mode 参数直接传给内核，V0 不做标志位检查。
+- `seek` 的 whence 值（SEEK_SET=0, SEEK_CUR=1, SEEK_END=2）直接传给内核。
+- 错误类型均为 `string`，V0 不区分错误码；后续可改为 `std.errno` 等专用类型。
+
 ## 4. 词法规则
 
 ### 4.1 标识符与符号

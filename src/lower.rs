@@ -524,6 +524,64 @@ impl NormalLowerer {
                         _ => return Err(Error::new(format!("unknown std.process operation `{name}`"))),
                     }
                 }
+                // std.fs functions
+                if name.starts_with("std.fs.") {
+                    let result = self.fresh_temp();
+                    match name.as_str() {
+                        "std.fs.open" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.fs.open takes exactly two arguments (path, mode)"));
+                            }
+                            let path = self.eval_expr(&args[0])?;
+                            let mode = self.eval_expr(&args[1])?;
+                            // sys_open: rdi=path, rsi=mode, rdx=0, rax=2
+                            self.emit("fs_open", Some(result.clone()), vec![Operand::Reg(path), Operand::Reg(mode)]);
+                            return Ok(result);
+                        }
+                        "std.fs.read" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.fs.read takes exactly two arguments (fd, buf)"));
+                            }
+                            let fd = self.eval_expr(&args[0])?;
+                            let buf = self.eval_expr(&args[1])?;
+                            // sys_read: rdi=fd, rsi=buf, rdx=len, rax=0
+                            // For now, assume buf is a string (ptr+len)
+                            self.emit("fs_read", Some(result.clone()), vec![Operand::Reg(fd), Operand::Reg(buf)]);
+                            return Ok(result);
+                        }
+                        "std.fs.write" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.fs.write takes exactly two arguments (fd, buf)"));
+                            }
+                            let fd = self.eval_expr(&args[0])?;
+                            let buf = self.eval_expr(&args[1])?;
+                            // sys_write: rdi=fd, rsi=buf, rdx=len, rax=1
+                            self.emit("fs_write", Some(result.clone()), vec![Operand::Reg(fd), Operand::Reg(buf)]);
+                            return Ok(result);
+                        }
+                        "std.fs.close" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.fs.close takes exactly one argument (fd)"));
+                            }
+                            let fd = self.eval_expr(&args[0])?;
+                            // sys_close: rdi=fd, rax=3
+                            self.emit("fs_close", Some(result.clone()), vec![Operand::Reg(fd)]);
+                            return Ok(result);
+                        }
+                        "std.fs.seek" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.fs.seek takes exactly three arguments (fd, offset, whence)"));
+                            }
+                            let fd = self.eval_expr(&args[0])?;
+                            let offset = self.eval_expr(&args[1])?;
+                            let whence = self.eval_expr(&args[2])?;
+                            // sys_lseek: rdi=fd, rsi=offset, rdx=whence, rax=8
+                            self.emit("fs_seek", Some(result.clone()), vec![Operand::Reg(fd), Operand::Reg(offset), Operand::Reg(whence)]);
+                            return Ok(result);
+                        }
+                        _ => return Err(Error::new(format!("unknown std.fs operation `{name}`"))),
+                    }
+                }
 
                 let mut operands = Vec::new();
                 operands.push(Operand::Symbol(name.clone()));

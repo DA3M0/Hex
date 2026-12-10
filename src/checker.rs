@@ -28,6 +28,12 @@ pub fn check(program: &Program) -> Result<(), Error> {
     function_arities.insert("std.process.argv".to_string(), 1);
     function_arities.insert("std.process.environ".to_string(), 1);
     function_arities.insert("std.process.exit".to_string(), 1);
+    // Built-in std.fs functions
+    function_arities.insert("std.fs.open".to_string(), 2);
+    function_arities.insert("std.fs.read".to_string(), 2);
+    function_arities.insert("std.fs.write".to_string(), 2);
+    function_arities.insert("std.fs.close".to_string(), 1);
+    function_arities.insert("std.fs.seek".to_string(), 3);
 
     for global in &program.globals {
         if !global_names.insert(global.name.clone()) {
@@ -173,9 +179,7 @@ impl<'a> FunctionChecker<'a> {
                             let arity = self
                                 .functions
                                 .get(name)
-                                .ok_or_else(|| {
-                                    Error::new(format!("unknown function `{name}`"))
-                                })?;
+                                .ok_or_else(|| Error::new(format!("unknown function `{name}`")))?;
                             let actual = inst.operands.len().saturating_sub(1);
                             if actual != *arity {
                                 return Err(Error::new(format!(
@@ -373,6 +377,36 @@ impl<'a> FunctionChecker<'a> {
                                 )))
                             }
                         }
+                    }
+                    return Ok(());
+                }
+
+                // std.fs functions
+                if name.starts_with("std.fs.") {
+                    match name.as_str() {
+                        "std.fs.open" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.fs.open takes exactly two arguments (path, mode)"));
+                            }
+                            // path must be string, mode can be string or int
+                        }
+                        "std.fs.read" | "std.fs.write" => {
+                            if args.len() != 2 {
+                                return Err(Error::new(format!("{name} takes exactly two arguments (fd, buf)")));
+                            }
+                            // fd is u64, buf is []u8 (string)
+                        }
+                        "std.fs.close" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.fs.close takes exactly one argument (fd)"));
+                            }
+                        }
+                        "std.fs.seek" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.fs.seek takes exactly three arguments (fd, offset, whence)"));
+                            }
+                        }
+                        _ => return Err(Error::new(format!("unknown std.fs operation `{name}`"))),
                     }
                     return Ok(());
                 }
@@ -692,6 +726,71 @@ impl<'a> FunctionChecker<'a> {
                             Ok(Type::new(TypeKind::Never))
                         }
                         _ => Err(Error::new(format!("unknown std.process operation `{name}`"))),
+                    };
+                }
+                // std.fs functions
+                if name.starts_with("std.fs.") {
+                    return match name.as_str() {
+                        "std.fs.open" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.fs.open takes exactly two arguments (path, mode)"));
+                            }
+                            // Returns Result[File, string]
+                            let file_ty = Type::new(TypeKind::Int { signed: false, bits: 64 });
+                            let err_ty = Type::new(TypeKind::String);
+                            Ok(Type::new(TypeKind::Result {
+                                ok: Box::new(file_ty),
+                                err: Box::new(err_ty),
+                            }))
+                        }
+                        "std.fs.read" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.fs.read takes exactly two arguments (fd, buf)"));
+                            }
+                            // Returns Result[usize, string]
+                            let ok_ty = Type::new(TypeKind::Int { signed: false, bits: 64 });
+                            let err_ty = Type::new(TypeKind::String);
+                            Ok(Type::new(TypeKind::Result {
+                                ok: Box::new(ok_ty),
+                                err: Box::new(err_ty),
+                            }))
+                        }
+                        "std.fs.write" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.fs.write takes exactly two arguments (fd, buf)"));
+                            }
+                            // Returns Result[usize, string]
+                            let ok_ty = Type::new(TypeKind::Int { signed: false, bits: 64 });
+                            let err_ty = Type::new(TypeKind::String);
+                            Ok(Type::new(TypeKind::Result {
+                                ok: Box::new(ok_ty),
+                                err: Box::new(err_ty),
+                            }))
+                        }
+                        "std.fs.close" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.fs.close takes exactly one argument (fd)"));
+                            }
+                            // Returns Result[void, string]
+                            let err_ty = Type::new(TypeKind::String);
+                            Ok(Type::new(TypeKind::Result {
+                                ok: Box::new(Type::new(TypeKind::Void)),
+                                err: Box::new(err_ty),
+                            }))
+                        }
+                        "std.fs.seek" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.fs.seek takes exactly three arguments (fd, offset, whence)"));
+                            }
+                            // Returns Result[u64, string]
+                            let ok_ty = Type::new(TypeKind::Int { signed: false, bits: 64 });
+                            let err_ty = Type::new(TypeKind::String);
+                            Ok(Type::new(TypeKind::Result {
+                                ok: Box::new(ok_ty),
+                                err: Box::new(err_ty),
+                            }))
+                        }
+                        _ => Err(Error::new(format!("unknown std.fs operation `{name}`"))),
                     };
                 }
                 if let Some(arity) = self.functions.get(name) {

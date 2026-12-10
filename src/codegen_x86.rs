@@ -660,6 +660,109 @@ impl Codegen {
                 self.emit_mov_reg_imm64("rax", 60);
                 self.emit_syscall();
             }
+            "fs_open" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("fs_open requires destination"))?;
+                let path = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("fs_open requires path"))?;
+                let mode = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("fs_open requires mode"))?;
+                self.load_operand(path, "rdi", slots)?;
+                self.load_operand(mode, "rsi", slots)?;
+                self.emit_mov_reg_imm64("rdx", 0);
+                self.emit_mov_reg_imm64("rax", 2); // sys_open
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "fs_read" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("fs_read requires destination"))?;
+                let fd = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("fs_read requires fd"))?;
+                let buf = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("fs_read requires buf"))?;
+                self.load_operand(fd, "rdi", slots)?;
+                self.load_operand(buf, "rsi", slots)?;
+                self.emit_mov_reg_imm64("rdx", 4096); // placeholder length
+                self.emit_mov_reg_imm64("rax", 0); // sys_read
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "fs_write" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("fs_write requires destination"))?;
+                let fd = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("fs_write requires fd"))?;
+                let buf = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("fs_write requires buf"))?;
+                self.load_operand(fd, "rdi", slots)?;
+                self.load_operand(buf, "rsi", slots)?;
+                self.emit_mov_reg_imm64("rdx", 4096); // placeholder length
+                self.emit_mov_reg_imm64("rax", 1); // sys_write
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "fs_close" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("fs_close requires destination"))?;
+                let fd = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("fs_close requires fd"))?;
+                self.load_operand(fd, "rdi", slots)?;
+                self.emit_mov_reg_imm64("rax", 3); // sys_close
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "fs_seek" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("fs_seek requires destination"))?;
+                let fd = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("fs_seek requires fd"))?;
+                let offset = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("fs_seek requires offset"))?;
+                let whence = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("fs_seek requires whence"))?;
+                self.load_operand(fd, "rdi", slots)?;
+                self.load_operand(offset, "rsi", slots)?;
+                self.load_operand(whence, "rdx", slots)?;
+                self.emit_mov_reg_imm64("rax", 8); // sys_lseek
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
             "arch.cpu.pause" => {
                 self.emit_bytes(&[0xf3, 0x90]);
             }

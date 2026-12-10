@@ -1,0 +1,10 @@
+module fs_ops
+target x86_64
+
+entry func @main() -> i32 {
+    // Open a file (will fail since it doesn't exist, but demonstrates the call)
+    let fd_result: Result[u64, string] = std.fs.open("nonexistent.txt", 0)
+    
+    // We can't pattern match yet, so just return 0 for now
+    return 0
+}
