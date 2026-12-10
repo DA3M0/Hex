@@ -23,6 +23,12 @@ pub fn check(program: &Program) -> Result<(), Error> {
         function_returns.insert(func.name.clone(), func.ret.name != "void");
     }
 
+    // Built-in std.process functions
+    function_arities.insert("std.process.argc".to_string(), 0);
+    function_arities.insert("std.process.argv".to_string(), 1);
+    function_arities.insert("std.process.environ".to_string(), 1);
+    function_arities.insert("std.process.exit".to_string(), 1);
+
     for global in &program.globals {
         if !global_names.insert(global.name.clone()) {
             return Err(Error::new(format!("duplicate global `{}`", global.name)));
@@ -656,6 +662,36 @@ impl<'a> FunctionChecker<'a> {
                             Ok(Type::new(TypeKind::String))
                         }
                         _ => Err(Error::new(format!("unknown string operation `{name}`"))),
+                    };
+                }
+                // std.process functions
+                if name.starts_with("std.process.") {
+                    return match name.as_str() {
+                        "std.process.argc" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.process.argc takes no arguments"));
+                            }
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.process.argv" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.process.argv takes exactly one argument (index)"));
+                            }
+                            Ok(Type::new(TypeKind::String))
+                        }
+                        "std.process.environ" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.process.environ takes exactly one argument (key)"));
+                            }
+                            Ok(Type::new(TypeKind::Option { value: Box::new(Type::new(TypeKind::String)) }))
+                        }
+                        "std.process.exit" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.process.exit takes exactly one argument (code)"));
+                            }
+                            Ok(Type::new(TypeKind::Never))
+                        }
+                        _ => Err(Error::new(format!("unknown std.process operation `{name}`"))),
                     };
                 }
                 if let Some(arity) = self.functions.get(name) {

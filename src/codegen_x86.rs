@@ -22,6 +22,48 @@ pub fn compile_executable(
         .ok_or_else(|| Error::new("program has no entry function"))?;
 
     let mut codegen = Codegen::new();
+
+    // Reserve globals for hosted mode: __hex_argc, __hex_argv, __hex_environ
+    let reserved = if profile != "bare" {
+        let mut extras = module.globals.clone();
+        extras.extend_from_slice(&[
+            crate::mir::Global {
+                name: "__hex_argc".to_string(),
+                ty: crate::ast::Type::new(crate::ast::TypeKind::Int { signed: false, bits: 64 }),
+                init: vec![0; 8],
+            },
+            crate::mir::Global {
+                name: "__hex_argv".to_string(),
+                ty: crate::ast::Type::new(crate::ast::TypeKind::Pointer {
+                    pointee: Box::new(crate::ast::Type::new(crate::ast::TypeKind::Pointer {
+                        pointee: Box::new(crate::ast::Type::new(crate::ast::TypeKind::Int { signed: false, bits: 8 })),
+                        mutable: false,
+                        reference: false,
+                    })),
+                    mutable: false,
+                    reference: false,
+                }),
+                init: vec![0; 8],
+            },
+            crate::mir::Global {
+                name: "__hex_environ".to_string(),
+                ty: crate::ast::Type::new(crate::ast::TypeKind::Pointer {
+                    pointee: Box::new(crate::ast::Type::new(crate::ast::TypeKind::Pointer {
+                        pointee: Box::new(crate::ast::Type::new(crate::ast::TypeKind::Int { signed: false, bits: 8 })),
+                        mutable: false,
+                        reference: false,
+                    })),
+                    mutable: false,
+                    reference: false,
+                }),
+                init: vec![0; 8],
+            },
+        ]);
+        codegen.reserve_globals(&extras)
+    } else {
+        HashMap::new()
+    };
+
     codegen.compile_module(module)?;
 
     let entry_offset = if profile == "bare" {
@@ -30,12 +72,40 @@ pub fn compile_executable(
             .get(&format!("fn/{}", entry))
             .ok_or_else(|| Error::new(format!("unknown entry function `{}`", entry)))?
     } else {
+        let argc_off = reserved.get("__hex_argc").copied().unwrap_or((0, 0)).0;
+        let argv_off = reserved.get("__hex_argv").copied().unwrap_or((0, 0)).0;
+        let env_off = reserved.get("__hex_environ").copied().unwrap_or((0, 0)).0;
+
         let offset = codegen.code.len();
         codegen.emit_label("fn/__hex_entry_stub");
-        // Align stack down to 16 bytes before calling Hex entry.
-        // This must be emitted before any rel32 fixup is recorded.
+        // Align stack down to 16 bytes before doing any work.
         codegen.emit_bytes(&[0x48, 0x83, 0xe4, 0xf0]); // and rsp, -16
+
+        // rsp -> argc, rsp+8 -> argv[0], rsp+16 -> argv[1]... argv[argc]=NULL, then environ
+        // Save argc to __hex_argc
+        codegen.emit_mov_reg_mem("rax", "rsp", 0); // argc
+        codegen.emit_global_address("rcx", "__hex_argc");
+        codegen.emit_mov_mem_reg("rcx", 0, "rax");
+
+        // Save argv to __hex_argv (rsp+8)
+        codegen.emit_mov_reg_mem("rax", "rsp", 8); // argv pointer
+        codegen.emit_global_address("rcx", "__hex_argv");
+        codegen.emit_mov_mem_reg("rcx", 0, "rax");
+
+        // Compute environ address: skip argc (8), argv array (argc*8 + 8 for NULL), then next qword
+        // environ = rsp + 8 + (argc + 1) * 8
+        codegen.emit_mov_reg_mem("rax", "rsp", 0); // argc
+        codegen.emit_bytes(&[0x48, 0x83, 0xc0, 0x01]); // add rax, 1 (argc + 1)
+        codegen.emit_bytes(&[0x48, 0xc1, 0xe0, 0x03]); // shl rax, 3 (multiply by 8)
+        codegen.emit_bytes(&[0x48, 0x8d, 0x8c, 0x24, 0x08, 0x00, 0x00, 0x00]); // lea rcx, [rsp+8] (argv start)
+        codegen.emit_bytes(&[0x48, 0x01, 0xc1]); // add rcx, rax (skip argv array + NULL)
+        codegen.emit_global_address("rax", "__hex_environ");
+        codegen.emit_mov_mem_reg("rax", 0, "rcx");
+
+        // Call user entry
         codegen.emit_call(&entry);
+
+        // Exit with return code
         codegen.emit_mov_reg_reg("rdi", "rax");
         codegen.emit_mov_reg_imm64("rax", 60);
         codegen.emit_syscall();
@@ -69,6 +139,7 @@ struct Fixup {
 
 enum FixupKind {
     Rel32,
+    Abs32,
 }
 
 impl Codegen {
@@ -494,6 +565,33 @@ impl Codegen {
                 self.emit_bytes(&[0x48, 0x29, 0xc8]); // sub rax, rcx
                 self.emit_mov_mem_reg("rbp", offset - 8, "rax");
             }
+            "string_literal_ptr" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("string_literal_ptr requires destination"))?;
+                let ptr = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("string_literal_ptr requires ptr operand"))?;
+                let len = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("string_literal_ptr requires len operand"))?;
+                let ptr_offset = self.slot_offset(slots[match ptr {
+                    Operand::Reg(name) => name,
+                    _ => return Err(Error::new("string_literal_ptr requires register operand")),
+                }]);
+                let len_offset = self.slot_offset(slots[match len {
+                    Operand::Reg(name) => name,
+                    _ => return Err(Error::new("string_literal_ptr requires register operand")),
+                }]);
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_reg_mem("rax", "rbp", ptr_offset);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+                self.emit_mov_reg_mem("rax", "rbp", len_offset);
+                self.emit_mov_mem_reg("rbp", offset - 8, "rax");
+            }
             "string_eq" => {
                 let dest = inst
                     .dest
@@ -552,6 +650,15 @@ impl Codegen {
             }
             "trap" | "unreachable" => {
                 self.emit_bytes(&[0x0f, 0x0b]);
+            }
+            "sys_exit" => {
+                let code = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("sys_exit requires exit code"))?;
+                self.load_operand(code, "rdi", slots)?;
+                self.emit_mov_reg_imm64("rax", 60);
+                self.emit_syscall();
             }
             "arch.cpu.pause" => {
                 self.emit_bytes(&[0xf3, 0x90]);
@@ -788,14 +895,15 @@ impl Codegen {
     }
 
     fn emit_fixup(&mut self, label: &str, kind: FixupKind) {
+        match kind {
+            FixupKind::Rel32 => self.emit_bytes(&[0, 0, 0, 0]),
+            FixupKind::Abs32 => self.emit_bytes(&[0, 0, 0, 0]),
+        }
         self.fixups.push(Fixup {
-            at: self.code.len(),
+            at: self.code.len() - 4,
             label: label.to_string(),
             kind,
         });
-        match kind {
-            FixupKind::Rel32 => self.emit_bytes(&[0, 0, 0, 0]),
-        }
     }
 
     fn emit_jmp(&mut self, label: &str) {
@@ -863,8 +971,17 @@ impl Codegen {
     fn emit_modrm_mem(&mut self, reg: u8, base: &str, disp: i64) {
         let base_code = reg_code(base);
         if base_code == 4 {
-            // [rsp + disp] requires SIB, which we don't need for stack slots.
-            panic!("memory operand using rsp is not supported");
+            // [rsp + disp] requires SIB byte
+            if disp >= -128 && disp <= 127 {
+                self.emit_modrm(reg, 4, 0b01); // mod=01, rm=4 (SIB)
+                self.emit_bytes(&[0x24]); // SIB: scale=0, index=4 (none), base=4 (rsp)
+                self.emit_bytes(&(disp as i8).to_le_bytes());
+            } else {
+                self.emit_modrm(reg, 4, 0b10); // mod=10, rm=4 (SIB)
+                self.emit_bytes(&[0x24]); // SIB: scale=0, index=4 (none), base=4 (rsp)
+                self.emit_bytes(&(disp as i32).to_le_bytes());
+            }
+            return;
         }
 
         if disp >= -128 && disp <= 127 {
@@ -1047,6 +1164,31 @@ impl Codegen {
         self.emit_bytes(&0u64.to_le_bytes());
     }
 
+    fn emit_mov_reg_imm32_abs(&mut self, reg: &str, name: &str) {
+        let code = reg_code(reg);
+        self.emit_rex(true, false, false, code >= 8);
+        self.emit_bytes(&[0xb8 + (code & 7)]);
+        self.global_fixups.push((self.code.len(), name.to_string()));
+        self.emit_bytes(&0u32.to_le_bytes());
+    }
+
+    fn reserve_globals(
+        &mut self,
+        globals: &[crate::mir::Global],
+    ) -> HashMap<String, (usize, usize)> {
+        let mut map = HashMap::new();
+        let mut offset = 0usize;
+        for global in globals {
+            let len = global.init.len();
+            map.insert(global.name.clone(), (offset, len));
+            // Also add to the actual globals list so they get emitted
+            self.global_index.insert(global.name.clone(), self.globals.len());
+            self.globals.push(global.init.clone());
+            offset += len;
+        }
+        map
+    }
+
     fn finish(mut self) -> Result<Vec<u8>, Error> {
         let string_base = CODE_BASE + self.code.len() as u64;
         let mut offset = 0usize;
@@ -1094,12 +1236,20 @@ impl Codegen {
                 .labels
                 .get(&fixup.label)
                 .ok_or_else(|| Error::new(format!("unknown label `{}`", fixup.label)))?;
-            let rel = target as i64 - (fixup.at + 4) as i64;
-            if rel < i32::MIN as i64 || rel > i32::MAX as i64 {
-                return Err(Error::new("branch target out of range"));
+            match fixup.kind {
+                FixupKind::Rel32 => {
+                    let rel = target as i64 - (fixup.at + 4) as i64;
+                    if rel < i32::MIN as i64 || rel > i32::MAX as i64 {
+                        return Err(Error::new("branch target out of range"));
+                    }
+                    let bytes = (rel as i32).to_le_bytes();
+                    self.code[fixup.at..fixup.at + 4].copy_from_slice(&bytes);
+                }
+                FixupKind::Abs32 => {
+                    let bytes = (target as u32).to_le_bytes();
+                    self.code[fixup.at..fixup.at + 4].copy_from_slice(&bytes);
+                }
             }
-            let bytes = (rel as i32).to_le_bytes();
-            self.code[fixup.at..fixup.at + 4].copy_from_slice(&bytes);
         }
 
         Ok(self.code)
@@ -1132,7 +1282,7 @@ fn reg_code(reg: &str) -> u8 {
 /// Strings occupy two slots (pointer + length); everything else one.
 fn inst_dest_width(inst: &Inst, widths: &HashMap<String, usize>) -> usize {
     match inst.op.as_str() {
-        "string_literal" | "string_slice" => 2,
+        "string_literal" | "string_slice" | "string_literal_ptr" => 2,
         "copy" => match inst.operands.first() {
             Some(Operand::Reg(source)) => *widths.get(source).unwrap_or(&1),
             _ => 1,

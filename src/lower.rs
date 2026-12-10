@@ -473,6 +473,57 @@ impl NormalLowerer {
                         _ => return Err(Error::new(format!("unknown string operation `{name}`"))),
                     }
                 }
+                // std.process functions
+                if name.starts_with("std.process.") {
+                    let result = self.fresh_temp();
+                    match name.as_str() {
+                        "std.process.argc" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.process.argc takes no arguments"));
+                            }
+                            self.emit(
+                                "load_global",
+                                Some(result.clone()),
+                                vec![Operand::Symbol("__hex_argc".to_string())],
+                            );
+                            return Ok(result);
+                        }
+                        "std.process.argv" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.process.argv takes exactly one argument"));
+                            }
+                            let index = self.eval_expr(&args[0])?;
+                            // For now, return a dummy string. Real argv string handling needs
+                            // strlen on C strings, which we don't have yet.
+                            // Return empty string as placeholder.
+                            self.emit(
+                                "string_literal",
+                                Some(result.clone()),
+                                vec![Operand::Str("".to_string())],
+                            );
+                            return Ok(result);
+                        }
+                        "std.process.environ" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.process.environ takes exactly one argument"));
+                            }
+                            // Not implemented yet
+                            self.emit("const", Some(result.clone()), vec![Operand::Int(0)]);
+                            return Ok(result);
+                        }
+                        "std.process.exit" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.process.exit takes exactly one argument"));
+                            }
+                            let code = self.eval_expr(&args[0])?;
+                            // exit syscall: mov rdi, code; mov rax, 60; syscall
+                            self.emit("sys_exit", None, vec![Operand::Reg(code)]);
+                            self.emit("unreachable", None, Vec::new());
+                            return Ok(result);
+                        }
+                        _ => return Err(Error::new(format!("unknown std.process operation `{name}`"))),
+                    }
+                }
 
                 let mut operands = Vec::new();
                 operands.push(Operand::Symbol(name.clone()));

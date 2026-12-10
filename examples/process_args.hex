@@ -1,0 +1,9 @@
+module process_args
+target x86_64
+
+entry func @main() -> i32 {
+    let argc: u64 = std.process.argc()
+    io.println("argc:")
+    // Can't print u64 directly yet, just return it
+    return argc as i32
+}

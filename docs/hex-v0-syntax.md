@@ -253,6 +253,21 @@ V0 中 `string` 按 16 字节视图表示：指针 + 长度。字符串字面量
 - 查找、分割、编码转换属于完整 `std.string`，不在 V0 最小集中。
 - V0 不检查 `byte_at` 与 `slice` 的下标越界；边界检查与陷阱属于后续统一安全工作。
 
+### 3.4 V0 已实现的 std.process 子集
+
+已实现：
+
+- `std.process.argc() -> u64`：返回命令行参数个数（包含程序名）。
+- `std.process.argv(index) -> string`：返回指定索引的命令行参数（占位实现，返回空字符串；真实字符串需要 `std.alloc` 配合 C 字符串长度计算）。
+- `std.process.environ(key) -> Option[string]`：环境变量查找（占位实现，返回 `none`）。
+- `std.process.exit(code) -> never`：直接退出进程，不返回。
+
+当前限制与计划：
+
+- `argv` 返回真实参数字符串需要堆分配器（用于复制 C 字符串并计算长度），将在 `std.alloc` 落地后提供。
+- `environ` 需要遍历环境变量块并比较键名，同样需堆分配器支持。
+- 退出码为 `i32`（传给内核的 8 位低字节），V0 中按 `u64` 接受并在 syscall 时截断。
+
 ## 4. 词法规则
 
 ### 4.1 标识符与符号

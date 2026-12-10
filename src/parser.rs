@@ -815,24 +815,31 @@ impl Parser {
             }
             TokenKind::Ident(name) => {
                 self.advance();
-                match name.as_str() {
+                // Parse qualified name: std.process.argc
+                let mut qualified = name;
+                while self.match_punct(".") {
+                    let next = self.expect_ident()?;
+                    qualified.push('.');
+                    qualified.push_str(&next);
+                }
+                match qualified.as_str() {
                     "true" => Ok(Expr::Bool(true)),
                     "false" => Ok(Expr::Bool(false)),
                     "none" => Ok(Expr::None),
                     "some" | "ok" | "err" => {
                         if !self.check_punct("(") {
                             return Err(self.error_here(&format!(
-                                "`{name}` requires exactly one argument"
+                                "`{qualified}` requires exactly one argument"
                             )));
                         }
                         let args = self.parse_expr_args()?;
                         if args.len() != 1 {
                             return Err(self.error_here(&format!(
-                                "`{name}` requires exactly one argument"
+                                "`{qualified}` requires exactly one argument"
                             )));
                         }
                         let value = Box::new(args.into_iter().next().unwrap());
-                        Ok(match name.as_str() {
+                        Ok(match qualified.as_str() {
                             "some" => Expr::Some(value),
                             "ok" => Expr::Ok(value),
                             _ => Expr::Err(value),
@@ -841,9 +848,9 @@ impl Parser {
                     _ => {
                         if self.check_punct("(") {
                             let args = self.parse_expr_args()?;
-                            Ok(Expr::Call { name, args, explicit_symbol: false })
+                            Ok(Expr::Call { name: qualified, args, explicit_symbol: false })
                         } else {
-                            Ok(Expr::Ident(name))
+                            Ok(Expr::Ident(qualified))
                         }
                     }
                 }
