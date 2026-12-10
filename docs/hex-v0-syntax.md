@@ -326,6 +326,31 @@ V0 中 `string` 按 16 字节视图表示：指针 + 长度。字符串字面量
 - 纳秒精度依赖硬件时钟精度，实际分辨率通常为微秒级。
 - 后续计划：`std.time.duration` 类型、`std.time.Instant`/`Duration` 高级 API、`std.time.format`/`parse` 支持。
 
+### 3.8 V0 已实现的 std.net 子集
+
+已实现：
+
+- `std.net.socket(domain, type, protocol) -> u64`：创建套接字，返回文件描述符。直接调用 `sys_socket`。
+- `std.net.bind(sockfd, addr, addrlen) -> i32`：绑定地址到套接字，直接调用 `sys_bind`。
+- `std.net.listen(sockfd, backlog) -> i32`：监听连接，直接调用 `sys_listen`。
+- `std.net.accept(sockfd, addr, addrlen) -> u64`：接受连接，返回新套接字 fd，直接调用 `sys_accept`。
+- `std.net.connect(sockfd, addr, addrlen) -> i32`：发起连接，直接调用 `sys_connect`。
+- `std.net.send(sockfd, buf, len, flags) -> u64`：发送数据，返回发送字节数，直接调用 `sys_send`。
+- `std.net.recv(sockfd, buf, len, flags) -> u64`：接收数据，返回接收字节数，直接调用 `sys_recv`。
+- `std.net.sendto(sockfd, buf, len, flags, addr, addrlen) -> u64`：发送数据到指定地址（UDP），直接调用 `sys_sendto`。
+- `std.net.recvfrom(sockfd, buf, len, flags, addr, addrlen) -> u64`：从指定地址接收数据（UDP），直接调用 `sys_recvfrom`。
+- `std.net.close(sockfd) -> i32`：关闭套接字，直接调用 `sys_close`。
+- `std.net.setsockopt(sockfd, level, optname, optval, optlen) -> i32`：设置套接字选项，直接调用 `sys_setsockopt`。
+- `std.net.getsockopt(sockfd, level, optname, optval, optlen) -> i32`：获取套接字选项，直接调用 `sys_getsockopt`。
+
+当前限制与计划：
+
+- 地址结构（sockaddr_in 等）需要手工在缓冲区构造，V0 不提供高级地址辅助函数；后续 `std.net.addr` 将提供 `ipv4_addr`、`ipv6_addr` 等构造器。
+- 所有函数返回裸整数/错误码，不使用 `Result`；V0 依赖调用者检查返回值（负值表示错误）。后续版本将改为 `Result[T, std.errno]`。
+- 无异步/非阻塞支持；`send`/`recv` 等为阻塞调用。后续 `std.net.async` 将提供 `poll`/`epoll`/`io_uring` 集成。
+- 无 TLS/SSL 支持；后续 `std.net.tls` 将提供。
+- IPv6 完全支持（domain=10），但 V0 示例仅演示 IPv4。
+
 ## 4. 词法规则
 
 ### 4.1 标识符与符号

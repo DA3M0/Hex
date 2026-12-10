@@ -48,6 +48,19 @@ pub fn check(program: &Program) -> Result<(), Error> {
     function_arities.insert("std.time.sleep_ns".to_string(), 1);
     function_arities.insert("std.time.mono_now".to_string(), 0);
     function_arities.insert("std.time.mono_now_ns".to_string(), 0);
+    // Built-in std.net functions
+    function_arities.insert("std.net.socket".to_string(), 3); // domain, type, protocol
+    function_arities.insert("std.net.bind".to_string(), 3); // sockfd, addr, addrlen
+    function_arities.insert("std.net.listen".to_string(), 2); // sockfd, backlog
+    function_arities.insert("std.net.accept".to_string(), 3); // sockfd, addr, addrlen
+    function_arities.insert("std.net.connect".to_string(), 3); // sockfd, addr, addrlen
+    function_arities.insert("std.net.send".to_string(), 4); // sockfd, buf, len, flags
+    function_arities.insert("std.net.recv".to_string(), 4); // sockfd, buf, len, flags
+    function_arities.insert("std.net.sendto".to_string(), 6); // sockfd, buf, len, flags, addr, addrlen
+    function_arities.insert("std.net.recvfrom".to_string(), 6); // sockfd, buf, len, flags, addr, addrlen
+    function_arities.insert("std.net.close".to_string(), 1); // sockfd
+    function_arities.insert("std.net.setsockopt".to_string(), 5); // sockfd, level, optname, optval, optlen
+    function_arities.insert("std.net.getsockopt".to_string(), 5); // sockfd, level, optname, optval, optlen
 
     for global in &program.globals {
         if !global_names.insert(global.name.clone()) {
@@ -497,6 +510,74 @@ impl<'a> FunctionChecker<'a> {
                             }
                         }
                         _ => return Err(Error::new(format!("unknown std.time operation `{name}`"))),
+                    }
+                    return Ok(());
+                }
+
+                // std.net functions
+                if name.starts_with("std.net.") {
+                    match name.as_str() {
+                        "std.net.socket" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.net.socket takes exactly 3 arguments (domain, type, protocol)"));
+                            }
+                        }
+                        "std.net.bind" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.net.bind takes exactly 3 arguments (sockfd, addr, addrlen)"));
+                            }
+                        }
+                        "std.net.listen" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.net.listen takes exactly 2 arguments (sockfd, backlog)"));
+                            }
+                        }
+                        "std.net.accept" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.net.accept takes exactly 3 arguments (sockfd, addr, addrlen)"));
+                            }
+                        }
+                        "std.net.connect" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.net.connect takes exactly 3 arguments (sockfd, addr, addrlen)"));
+                            }
+                        }
+                        "std.net.send" => {
+                            if args.len() != 4 {
+                                return Err(Error::new("std.net.send takes exactly 4 arguments (sockfd, buf, len, flags)"));
+                            }
+                        }
+                        "std.net.recv" => {
+                            if args.len() != 4 {
+                                return Err(Error::new("std.net.recv takes exactly 4 arguments (sockfd, buf, len, flags)"));
+                            }
+                        }
+                        "std.net.sendto" => {
+                            if args.len() != 6 {
+                                return Err(Error::new("std.net.sendto takes exactly 6 arguments (sockfd, buf, len, flags, addr, addrlen)"));
+                            }
+                        }
+                        "std.net.recvfrom" => {
+                            if args.len() != 6 {
+                                return Err(Error::new("std.net.recvfrom takes exactly 6 arguments (sockfd, buf, len, flags, addr, addrlen)"));
+                            }
+                        }
+                        "std.net.close" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.net.close takes exactly 1 argument (sockfd)"));
+                            }
+                        }
+                        "std.net.setsockopt" => {
+                            if args.len() != 5 {
+                                return Err(Error::new("std.net.setsockopt takes exactly 5 arguments (sockfd, level, optname, optval, optlen)"));
+                            }
+                        }
+                        "std.net.getsockopt" => {
+                            if args.len() != 5 {
+                                return Err(Error::new("std.net.getsockopt takes exactly 5 arguments (sockfd, level, optname, optval, optlen)"));
+                            }
+                        }
+                        _ => return Err(Error::new(format!("unknown std.net operation `{name}`"))),
                     }
                     return Ok(());
                 }
@@ -973,6 +1054,96 @@ impl<'a> FunctionChecker<'a> {
                             Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
                         }
                         _ => Err(Error::new(format!("unknown std.time operation `{name}`"))),
+                    };
+                }
+                // std.net functions
+                if name.starts_with("std.net.") {
+                    return match name.as_str() {
+                        "std.net.socket" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.net.socket takes exactly 3 arguments (domain, type, protocol)"));
+                            }
+                            // Returns socket fd (u64)
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.net.bind" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.net.bind takes exactly 3 arguments (sockfd, addr, addrlen)"));
+                            }
+                            // Returns int (0 on success)
+                            Ok(Type::new(TypeKind::Int { signed: true, bits: 32 }))
+                        }
+                        "std.net.listen" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.net.listen takes exactly 2 arguments (sockfd, backlog)"));
+                            }
+                            // Returns int (0 on success)
+                            Ok(Type::new(TypeKind::Int { signed: true, bits: 32 }))
+                        }
+                        "std.net.accept" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.net.accept takes exactly 3 arguments (sockfd, addr, addrlen)"));
+                            }
+                            // Returns new socket fd (u64)
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.net.connect" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.net.connect takes exactly 3 arguments (sockfd, addr, addrlen)"));
+                            }
+                            // Returns int (0 on success)
+                            Ok(Type::new(TypeKind::Int { signed: true, bits: 32 }))
+                        }
+                        "std.net.send" => {
+                            if args.len() != 4 {
+                                return Err(Error::new("std.net.send takes exactly 4 arguments (sockfd, buf, len, flags)"));
+                            }
+                            // Returns bytes sent (u64)
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.net.recv" => {
+                            if args.len() != 4 {
+                                return Err(Error::new("std.net.recv takes exactly 4 arguments (sockfd, buf, len, flags)"));
+                            }
+                            // Returns bytes received (u64)
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.net.sendto" => {
+                            if args.len() != 6 {
+                                return Err(Error::new("std.net.sendto takes exactly 6 arguments (sockfd, buf, len, flags, addr, addrlen)"));
+                            }
+                            // Returns bytes sent (u64)
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.net.recvfrom" => {
+                            if args.len() != 6 {
+                                return Err(Error::new("std.net.recvfrom takes exactly 6 arguments (sockfd, buf, len, flags, addr, addrlen)"));
+                            }
+                            // Returns bytes received (u64)
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.net.close" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.net.close takes exactly 1 argument (sockfd)"));
+                            }
+                            // Returns int (0 on success)
+                            Ok(Type::new(TypeKind::Int { signed: true, bits: 32 }))
+                        }
+                        "std.net.setsockopt" => {
+                            if args.len() != 5 {
+                                return Err(Error::new("std.net.setsockopt takes exactly 5 arguments (sockfd, level, optname, optval, optlen)"));
+                            }
+                            // Returns int (0 on success)
+                            Ok(Type::new(TypeKind::Int { signed: true, bits: 32 }))
+                        }
+                        "std.net.getsockopt" => {
+                            if args.len() != 5 {
+                                return Err(Error::new("std.net.getsockopt takes exactly 5 arguments (sockfd, level, optname, optval, optlen)"));
+                            }
+                            // Returns int (0 on success)
+                            Ok(Type::new(TypeKind::Int { signed: true, bits: 32 }))
+                        }
+                        _ => Err(Error::new(format!("unknown std.net operation `{name}`"))),
                     };
                 }
                 if let Some(arity) = self.functions.get(name) {

@@ -720,6 +720,142 @@ impl NormalLowerer {
                         _ => return Err(Error::new(format!("unknown std.time operation `{name}`"))),
                     }
                 }
+                // std.net functions
+                if name.starts_with("std.net.") {
+                    let result = self.fresh_temp();
+                    match name.as_str() {
+                        "std.net.socket" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.net.socket takes exactly 3 arguments (domain, type, protocol)"));
+                            }
+                            let domain = self.eval_expr(&args[0])?;
+                            let type_ = self.eval_expr(&args[1])?;
+                            let protocol = self.eval_expr(&args[2])?;
+                            self.emit("net_socket", Some(result.clone()), vec![Operand::Reg(domain), Operand::Reg(type_), Operand::Reg(protocol)]);
+                            return Ok(result);
+                        }
+                        "std.net.bind" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.net.bind takes exactly 3 arguments (sockfd, addr, addrlen)"));
+                            }
+                            let sockfd = self.eval_expr(&args[0])?;
+                            let addr = self.eval_expr(&args[1])?;
+                            let addrlen = self.eval_expr(&args[2])?;
+                            self.emit("net_bind", Some(result.clone()), vec![Operand::Reg(sockfd), Operand::Reg(addr), Operand::Reg(addrlen)]);
+                            return Ok(result);
+                        }
+                        "std.net.listen" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.net.listen takes exactly 2 arguments (sockfd, backlog)"));
+                            }
+                            let sockfd = self.eval_expr(&args[0])?;
+                            let backlog = self.eval_expr(&args[1])?;
+                            self.emit("net_listen", Some(result.clone()), vec![Operand::Reg(sockfd), Operand::Reg(backlog)]);
+                            return Ok(result);
+                        }
+                        "std.net.accept" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.net.accept takes exactly 3 arguments (sockfd, addr, addrlen)"));
+                            }
+                            let sockfd = self.eval_expr(&args[0])?;
+                            let addr = self.eval_expr(&args[1])?;
+                            let addrlen = self.eval_expr(&args[2])?;
+                            self.emit("net_accept", Some(result.clone()), vec![Operand::Reg(sockfd), Operand::Reg(addr), Operand::Reg(addrlen)]);
+                            return Ok(result);
+                        }
+                        "std.net.connect" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.net.connect takes exactly 3 arguments (sockfd, addr, addrlen)"));
+                            }
+                            let sockfd = self.eval_expr(&args[0])?;
+                            let addr = self.eval_expr(&args[1])?;
+                            let addrlen = self.eval_expr(&args[2])?;
+                            self.emit("net_connect", Some(result.clone()), vec![Operand::Reg(sockfd), Operand::Reg(addr), Operand::Reg(addrlen)]);
+                            return Ok(result);
+                        }
+                        "std.net.send" => {
+                            if args.len() != 4 {
+                                return Err(Error::new("std.net.send takes exactly 4 arguments (sockfd, buf, len, flags)"));
+                            }
+                            let sockfd = self.eval_expr(&args[0])?;
+                            let buf = self.eval_expr(&args[1])?;
+                            let len = self.eval_expr(&args[2])?;
+                            let flags = self.eval_expr(&args[3])?;
+                            self.emit("net_send", Some(result.clone()), vec![Operand::Reg(sockfd), Operand::Reg(buf), Operand::Reg(len), Operand::Reg(flags)]);
+                            return Ok(result);
+                        }
+                        "std.net.recv" => {
+                            if args.len() != 4 {
+                                return Err(Error::new("std.net.recv takes exactly 4 arguments (sockfd, buf, len, flags)"));
+                            }
+                            let sockfd = self.eval_expr(&args[0])?;
+                            let buf = self.eval_expr(&args[1])?;
+                            let len = self.eval_expr(&args[2])?;
+                            let flags = self.eval_expr(&args[3])?;
+                            self.emit("net_recv", Some(result.clone()), vec![Operand::Reg(sockfd), Operand::Reg(buf), Operand::Reg(len), Operand::Reg(flags)]);
+                            return Ok(result);
+                        }
+                        "std.net.sendto" => {
+                            if args.len() != 6 {
+                                return Err(Error::new("std.net.sendto takes exactly 6 arguments (sockfd, buf, len, flags, addr, addrlen)"));
+                            }
+                            let sockfd = self.eval_expr(&args[0])?;
+                            let buf = self.eval_expr(&args[1])?;
+                            let len = self.eval_expr(&args[2])?;
+                            let flags = self.eval_expr(&args[3])?;
+                            let addr = self.eval_expr(&args[4])?;
+                            let addrlen = self.eval_expr(&args[5])?;
+                            self.emit("net_sendto", Some(result.clone()), vec![Operand::Reg(sockfd), Operand::Reg(buf), Operand::Reg(len), Operand::Reg(flags), Operand::Reg(addr), Operand::Reg(addrlen)]);
+                            return Ok(result);
+                        }
+                        "std.net.recvfrom" => {
+                            if args.len() != 6 {
+                                return Err(Error::new("std.net.recvfrom takes exactly 6 arguments (sockfd, buf, len, flags, addr, addrlen)"));
+                            }
+                            let sockfd = self.eval_expr(&args[0])?;
+                            let buf = self.eval_expr(&args[1])?;
+                            let len = self.eval_expr(&args[2])?;
+                            let flags = self.eval_expr(&args[3])?;
+                            let addr = self.eval_expr(&args[4])?;
+                            let addrlen = self.eval_expr(&args[5])?;
+                            self.emit("net_recvfrom", Some(result.clone()), vec![Operand::Reg(sockfd), Operand::Reg(buf), Operand::Reg(len), Operand::Reg(flags), Operand::Reg(addr), Operand::Reg(addrlen)]);
+                            return Ok(result);
+                        }
+                        "std.net.close" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.net.close takes exactly 1 argument (sockfd)"));
+                            }
+                            let sockfd = self.eval_expr(&args[0])?;
+                            self.emit("net_close", Some(result.clone()), vec![Operand::Reg(sockfd)]);
+                            return Ok(result);
+                        }
+                        "std.net.setsockopt" => {
+                            if args.len() != 5 {
+                                return Err(Error::new("std.net.setsockopt takes exactly 5 arguments (sockfd, level, optname, optval, optlen)"));
+                            }
+                            let sockfd = self.eval_expr(&args[0])?;
+                            let level = self.eval_expr(&args[1])?;
+                            let optname = self.eval_expr(&args[2])?;
+                            let optval = self.eval_expr(&args[3])?;
+                            let optlen = self.eval_expr(&args[4])?;
+                            self.emit("net_setsockopt", Some(result.clone()), vec![Operand::Reg(sockfd), Operand::Reg(level), Operand::Reg(optname), Operand::Reg(optval), Operand::Reg(optlen)]);
+                            return Ok(result);
+                        }
+                        "std.net.getsockopt" => {
+                            if args.len() != 5 {
+                                return Err(Error::new("std.net.getsockopt takes exactly 5 arguments (sockfd, level, optname, optval, optlen)"));
+                            }
+                            let sockfd = self.eval_expr(&args[0])?;
+                            let level = self.eval_expr(&args[1])?;
+                            let optname = self.eval_expr(&args[2])?;
+                            let optval = self.eval_expr(&args[3])?;
+                            let optlen = self.eval_expr(&args[4])?;
+                            self.emit("net_getsockopt", Some(result.clone()), vec![Operand::Reg(sockfd), Operand::Reg(level), Operand::Reg(optname), Operand::Reg(optval), Operand::Reg(optlen)]);
+                            return Ok(result);
+                        }
+                        _ => return Err(Error::new(format!("unknown std.net operation `{name}`"))),
+                    }
+                }
 
                 let mut operands = Vec::new();
                 operands.push(Operand::Symbol(name.clone()));

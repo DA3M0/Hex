@@ -1099,6 +1099,363 @@ impl Codegen {
                 let offset = self.slot_offset(slots[&dest]);
                 self.emit_mov_mem_reg("rbp", offset, "rax");
             }
+            "net_socket" => {
+                // socket(domain, type, protocol) -> fd
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("net_socket requires destination"))?;
+                let domain = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("net_socket requires domain"))?;
+                let type_ = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("net_socket requires type"))?;
+                let protocol = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("net_socket requires protocol"))?;
+                self.load_operand(domain, "rdi", slots)?;
+                self.load_operand(type_, "rsi", slots)?;
+                self.load_operand(protocol, "rdx", slots)?;
+                self.emit_mov_reg_imm64("rax", 41); // sys_socket
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "net_bind" => {
+                // bind(sockfd, addr, addrlen) -> int
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("net_bind requires destination"))?;
+                let sockfd = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("net_bind requires sockfd"))?;
+                let addr = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("net_bind requires addr"))?;
+                let addrlen = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("net_bind requires addrlen"))?;
+                self.load_operand(sockfd, "rdi", slots)?;
+                self.load_operand(addr, "rsi", slots)?;
+                self.load_operand(addrlen, "rdx", slots)?;
+                self.emit_mov_reg_imm64("rax", 49); // sys_bind
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "net_listen" => {
+                // listen(sockfd, backlog) -> int
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("net_listen requires destination"))?;
+                let sockfd = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("net_listen requires sockfd"))?;
+                let backlog = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("net_listen requires backlog"))?;
+                self.load_operand(sockfd, "rdi", slots)?;
+                self.load_operand(backlog, "rsi", slots)?;
+                self.emit_mov_reg_imm64("rax", 50); // sys_listen
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "net_accept" => {
+                // accept(sockfd, addr, addrlen) -> fd
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("net_accept requires destination"))?;
+                let sockfd = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("net_accept requires sockfd"))?;
+                let addr = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("net_accept requires addr"))?;
+                let addrlen = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("net_accept requires addrlen"))?;
+                self.load_operand(sockfd, "rdi", slots)?;
+                self.load_operand(addr, "rsi", slots)?;
+                self.load_operand(addrlen, "rdx", slots)?;
+                self.emit_mov_reg_imm64("rax", 43); // sys_accept
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "net_connect" => {
+                // connect(sockfd, addr, addrlen) -> int
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("net_connect requires destination"))?;
+                let sockfd = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("net_connect requires sockfd"))?;
+                let addr = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("net_connect requires addr"))?;
+                let addrlen = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("net_connect requires addrlen"))?;
+                self.load_operand(sockfd, "rdi", slots)?;
+                self.load_operand(addr, "rsi", slots)?;
+                self.load_operand(addrlen, "rdx", slots)?;
+                self.emit_mov_reg_imm64("rax", 42); // sys_connect
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "net_send" => {
+                // send(sockfd, buf, len, flags) -> ssize_t
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("net_send requires destination"))?;
+                let sockfd = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("net_send requires sockfd"))?;
+                let buf = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("net_send requires buf"))?;
+                let len = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("net_send requires len"))?;
+                let flags = inst
+                    .operands
+                    .get(3)
+                    .ok_or_else(|| Error::new("net_send requires flags"))?;
+                self.load_operand(sockfd, "rdi", slots)?;
+                self.load_operand(buf, "rsi", slots)?;
+                self.load_operand(len, "rdx", slots)?;
+                self.load_operand(flags, "r10", slots)?;
+                self.emit_mov_reg_imm64("rax", 44); // sys_send
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "net_recv" => {
+                // recv(sockfd, buf, len, flags) -> ssize_t
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("net_recv requires destination"))?;
+                let sockfd = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("net_recv requires sockfd"))?;
+                let buf = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("net_recv requires buf"))?;
+                let len = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("net_recv requires len"))?;
+                let flags = inst
+                    .operands
+                    .get(3)
+                    .ok_or_else(|| Error::new("net_recv requires flags"))?;
+                self.load_operand(sockfd, "rdi", slots)?;
+                self.load_operand(buf, "rsi", slots)?;
+                self.load_operand(len, "rdx", slots)?;
+                self.load_operand(flags, "r10", slots)?;
+                self.emit_mov_reg_imm64("rax", 45); // sys_recv
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "net_sendto" => {
+                // sendto(sockfd, buf, len, flags, addr, addrlen) -> ssize_t
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("net_sendto requires destination"))?;
+                let sockfd = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("net_sendto requires sockfd"))?;
+                let buf = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("net_sendto requires buf"))?;
+                let len = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("net_sendto requires len"))?;
+                let flags = inst
+                    .operands
+                    .get(3)
+                    .ok_or_else(|| Error::new("net_sendto requires flags"))?;
+                let addr = inst
+                    .operands
+                    .get(4)
+                    .ok_or_else(|| Error::new("net_sendto requires addr"))?;
+                let addrlen = inst
+                    .operands
+                    .get(5)
+                    .ok_or_else(|| Error::new("net_sendto requires addrlen"))?;
+                self.load_operand(sockfd, "rdi", slots)?;
+                self.load_operand(buf, "rsi", slots)?;
+                self.load_operand(len, "rdx", slots)?;
+                self.load_operand(flags, "r10", slots)?;
+                self.load_operand(addr, "r8", slots)?;
+                self.load_operand(addrlen, "r9", slots)?;
+                self.emit_mov_reg_imm64("rax", 44); // sys_sendto (same as send)
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "net_recvfrom" => {
+                // recvfrom(sockfd, buf, len, flags, addr, addrlen) -> ssize_t
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("net_recvfrom requires destination"))?;
+                let sockfd = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("net_recvfrom requires sockfd"))?;
+                let buf = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("net_recvfrom requires buf"))?;
+                let len = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("net_recvfrom requires len"))?;
+                let flags = inst
+                    .operands
+                    .get(3)
+                    .ok_or_else(|| Error::new("net_recvfrom requires flags"))?;
+                let addr = inst
+                    .operands
+                    .get(4)
+                    .ok_or_else(|| Error::new("net_recvfrom requires addr"))?;
+                let addrlen = inst
+                    .operands
+                    .get(5)
+                    .ok_or_else(|| Error::new("net_recvfrom requires addrlen"))?;
+                self.load_operand(sockfd, "rdi", slots)?;
+                self.load_operand(buf, "rsi", slots)?;
+                self.load_operand(len, "rdx", slots)?;
+                self.load_operand(flags, "r10", slots)?;
+                self.load_operand(addr, "r8", slots)?;
+                self.load_operand(addrlen, "r9", slots)?;
+                self.emit_mov_reg_imm64("rax", 45); // sys_recvfrom
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "net_close" => {
+                // close(fd) -> int
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("net_close requires destination"))?;
+                let sockfd = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("net_close requires sockfd"))?;
+                self.load_operand(sockfd, "rdi", slots)?;
+                self.emit_mov_reg_imm64("rax", 3); // sys_close
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "net_setsockopt" => {
+                // setsockopt(sockfd, level, optname, optval, optlen) -> int
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("net_setsockopt requires destination"))?;
+                let sockfd = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("net_setsockopt requires sockfd"))?;
+                let level = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("net_setsockopt requires level"))?;
+                let optname = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("net_setsockopt requires optname"))?;
+                let optval = inst
+                    .operands
+                    .get(3)
+                    .ok_or_else(|| Error::new("net_setsockopt requires optval"))?;
+                let optlen = inst
+                    .operands
+                    .get(4)
+                    .ok_or_else(|| Error::new("net_setsockopt requires optlen"))?;
+                self.load_operand(sockfd, "rdi", slots)?;
+                self.load_operand(level, "rsi", slots)?;
+                self.load_operand(optname, "rdx", slots)?;
+                self.load_operand(optval, "r10", slots)?;
+                self.load_operand(optlen, "r8", slots)?;
+                self.emit_mov_reg_imm64("rax", 54); // sys_setsockopt
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "net_getsockopt" => {
+                // getsockopt(sockfd, level, optname, optval, optlen) -> int
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("net_getsockopt requires destination"))?;
+                let sockfd = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("net_getsockopt requires sockfd"))?;
+                let level = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("net_getsockopt requires level"))?;
+                let optname = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("net_getsockopt requires optname"))?;
+                let optval = inst
+                    .operands
+                    .get(3)
+                    .ok_or_else(|| Error::new("net_getsockopt requires optval"))?;
+                let optlen = inst
+                    .operands
+                    .get(4)
+                    .ok_or_else(|| Error::new("net_getsockopt requires optlen"))?;
+                self.load_operand(sockfd, "rdi", slots)?;
+                self.load_operand(level, "rsi", slots)?;
+                self.load_operand(optname, "rdx", slots)?;
+                self.load_operand(optval, "r10", slots)?;
+                self.load_operand(optlen, "r8", slots)?;
+                self.emit_mov_reg_imm64("rax", 55); // sys_getsockopt
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
             "arch.cpu.pause" => {
                 self.emit_bytes(&[0xf3, 0x90]);
             }

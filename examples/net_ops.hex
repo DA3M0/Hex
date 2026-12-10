@@ -1,0 +1,14 @@
+module net_ops
+target x86_64
+
+entry func @main() -> i32 {
+    // TCP socket
+    let tcp_sock: u64 = std.net.socket(2, 1, 0)  // AF_INET=2, SOCK_STREAM=1
+    std.net.close(tcp_sock)
+
+    // UDP socket
+    let udp_sock: u64 = std.net.socket(2, 2, 0)  // AF_INET=2, SOCK_DGRAM=2
+    std.net.close(udp_sock)
+
+    return 0
+}
