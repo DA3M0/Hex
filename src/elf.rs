@@ -9,7 +9,7 @@ pub fn emit_executable(code: &[u8], entry_offset: usize) -> Result<Vec<u8>, Erro
         return Err(Error::new("cannot emit empty executable"));
     }
 
-    let entry = IMAGE_BASE + entry_offset as u64 + (ELF_HEADER_SIZE + PROGRAM_HEADER_SIZE) as u64;
+    let entry = IMAGE_BASE + (ELF_HEADER_SIZE + PROGRAM_HEADER_SIZE) as u64 + entry_offset as u64;
     let mut out = Vec::with_capacity(ELF_HEADER_SIZE + PROGRAM_HEADER_SIZE + code.len());
 
     // ELF header
@@ -40,11 +40,12 @@ pub fn emit_executable(code: &[u8], entry_offset: usize) -> Result<Vec<u8>, Erro
     let mut phdr = Vec::new();
     phdr.extend_from_slice(&1u32.to_le_bytes()); // PT_LOAD
     phdr.extend_from_slice(&7u32.to_le_bytes()); // R + W + X
-    phdr.extend_from_slice(&0u64.to_le_bytes()); // offset
+    phdr.extend_from_slice(&0u64.to_le_bytes()); // whole file mapped from offset 0
     phdr.extend_from_slice(&IMAGE_BASE.to_le_bytes());
     phdr.extend_from_slice(&IMAGE_BASE.to_le_bytes());
-    phdr.extend_from_slice(&(code.len() as u64).to_le_bytes());
-    phdr.extend_from_slice(&(code.len() as u64).to_le_bytes());
+    let total = (ELF_HEADER_SIZE + PROGRAM_HEADER_SIZE + code.len()) as u64;
+    phdr.extend_from_slice(&total.to_le_bytes());
+    phdr.extend_from_slice(&total.to_le_bytes());
     phdr.extend_from_slice(&0x1000u64.to_le_bytes());
     out.extend_from_slice(&phdr);
 

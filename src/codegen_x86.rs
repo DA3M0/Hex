@@ -32,6 +32,9 @@ pub fn compile_executable(
     } else {
         let offset = codegen.code.len();
         codegen.emit_label("fn/__hex_entry_stub");
+        // Align stack down to 16 bytes before calling Hex entry.
+        // This must be emitted before any rel32 fixup is recorded.
+        codegen.emit_bytes(&[0x48, 0x83, 0xe4, 0xf0]); // and rsp, -16
         codegen.emit_call(&entry);
         codegen.emit_mov_reg_reg("rdi", "rax");
         codegen.emit_mov_reg_imm64("rax", 60);
@@ -810,7 +813,7 @@ impl Codegen {
             self.emit_bytes(&(disp as i8).to_le_bytes());
         } else {
             self.emit_modrm(reg, base_code, 0b10);
-            self.emit_bytes(&disp.to_le_bytes());
+            self.emit_bytes(&(disp as i32).to_le_bytes());
         }
     }
 
@@ -893,9 +896,9 @@ impl Codegen {
     fn emit_imul_reg_reg(&mut self, dst: &str, src: &str) {
         let dst_code = reg_code(dst);
         let src_code = reg_code(src);
-        self.emit_rex(true, src_code >= 8, false, dst_code >= 8);
+        self.emit_rex(true, dst_code >= 8, false, src_code >= 8);
         self.emit_bytes(&[0x0f, 0xaf]);
-        self.emit_modrm(src_code, dst_code, 0b11);
+        self.emit_modrm(dst_code, src_code, 0b11);
     }
 
     fn emit_imul_reg_imm32(&mut self, reg: &str, value: i64) {
