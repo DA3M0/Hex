@@ -2,7 +2,7 @@ use std::env;
 use std::fs;
 use std::process;
 
-use Hex::compiler::{check_source, compile_source, compile_test_source, lower_source};
+use hex::compiler::{check_source, compile_source, compile_test_source, lower_source};
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -252,7 +252,7 @@ fn main() {
             };
 
             match lower_source(&source) {
-                Ok(module) => print!("{}", Hex::ir::render(&module)),
+                Ok(module) => print!("{}", hex::ir::render(&module)),
                 Err(err) => {
                     eprintln!("error: {}", err);
                     process::exit(1);
