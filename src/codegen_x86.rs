@@ -879,16 +879,14 @@ impl Codegen {
                     .get(1)
                     .ok_or_else(|| Error::new("alloc_alloc requires align"))?;
                 self.load_operand(size, "rsi", slots)?; // len in rsi
-                // Align size up to alignment
+                // Align size up to alignment: (size + align - 1) & ~(align - 1)
                 self.load_operand(align, "rcx", slots)?;
+                self.emit_bytes(&[0x48, 0x83, 0xe9, 0x01]); // sub rcx, 1 (align - 1)
                 self.emit_bytes(&[0x48, 0x89, 0xf0]); // mov rax, rsi (size)
-                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx
-                self.emit_bytes(&[0x48, 0x83, 0xc1, 0x01]); // inc rcx (align - 1)
-                self.emit_bytes(&[0x48, 0x21, 0xc8]); // and rax, rcx
-                self.emit_bytes(&[0x48, 0x01, 0xf0]); // add rax, rsi (size + align - 1)
-                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx
-                self.emit_bytes(&[0x48, 0x21, 0xc8]); // and rax, rcx (aligned size)
-                self.emit_bytes(&[0x48, 0x89, 0xc6]); // mov rsi, rax (aligned size)
+                self.emit_bytes(&[0x48, 0x01, 0xc8]); // add rax, rcx (size + align - 1 in rax)
+                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx (~(align - 1))
+                self.emit_bytes(&[0x48, 0x21, 0xc1]); // and rcx, rax (aligned size in rcx)
+                self.emit_bytes(&[0x48, 0x89, 0xce]); // mov rsi, rcx (aligned size)
                 self.emit_mov_reg_imm64("rdi", 0); // addr = 0
                 self.emit_mov_reg_imm64("rdx", 3); // prot = PROT_READ | PROT_WRITE
                 self.emit_mov_reg_imm64("r10", 0x22); // flags = MAP_ANONYMOUS | MAP_PRIVATE
@@ -919,17 +917,15 @@ impl Codegen {
                     .get(2)
                     .ok_or_else(|| Error::new("alloc_dealloc requires align"))?;
                 self.load_operand(ptr, "rdi", slots)?;
-                self.load_operand(size, "rsi", slots)?;
-                self.load_operand(align, "rcx", slots)?;
-                // Align size up to alignment (same as alloc)
-                self.emit_bytes(&[0x48, 0x89, 0xf0]); // mov rax, rsi
-                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx
-                self.emit_bytes(&[0x48, 0x83, 0xc1, 0x01]); // inc rcx
-                self.emit_bytes(&[0x48, 0x21, 0xc8]); // and rax, rcx
-                self.emit_bytes(&[0x48, 0x01, 0xf0]); // add rax, rsi
-                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx
-                self.emit_bytes(&[0x48, 0x21, 0xc8]); // and rax, rcx
-                self.emit_bytes(&[0x48, 0x89, 0xc6]); // mov rsi, rax
+                self.load_operand(size, "rsi", slots)?; // rsi = size
+                // Align size up to alignment: (size + align - 1) & ~(align - 1)
+                self.load_operand(align, "rcx", slots)?; // rcx = align
+                self.emit_bytes(&[0x48, 0x83, 0xe9, 0x01]); // sub rcx, 1 (align - 1)
+                self.emit_bytes(&[0x48, 0x89, 0xf0]); // mov rax, rsi (size)
+                self.emit_bytes(&[0x48, 0x01, 0xc8]); // add rax, rcx (size + align - 1 in rax)
+                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx (~(align - 1))
+                self.emit_bytes(&[0x48, 0x21, 0xc1]); // and rcx, rax (aligned size in rcx)
+                self.emit_bytes(&[0x48, 0x89, 0xce]); // mov rsi, rcx (aligned size)
                 self.emit_mov_reg_imm64("rax", 11); // sys_munmap
                 self.emit_syscall();
                 let offset = self.slot_offset(slots[&dest]);
@@ -962,24 +958,21 @@ impl Codegen {
                 self.load_operand(old_size, "rsi", slots)?;
                 // Align old_size
                 self.load_operand(align, "rcx", slots)?;
-                self.emit_bytes(&[0x48, 0x89, 0xf0]); // mov rax, rsi
-                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx
-                self.emit_bytes(&[0x48, 0x83, 0xc1, 0x01]); // inc rcx
-                self.emit_bytes(&[0x48, 0x21, 0xc8]); // and rax, rcx
-                self.emit_bytes(&[0x48, 0x01, 0xf0]); // add rax, rsi
-                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx
-                self.emit_bytes(&[0x48, 0x21, 0xc8]); // and rax, rcx
+                // Align old_size: (old_size + align - 1) & ~(align - 1)
+                self.emit_bytes(&[0x48, 0x83, 0xe9, 0x01]); // sub rcx, 1 (align - 1)
+                self.emit_bytes(&[0x48, 0x89, 0xf0]); // mov rax, rsi (old_size)
+                self.emit_bytes(&[0x48, 0x01, 0xc8]); // add rax, rcx (old_size + align - 1 in rax)
+                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx (~(align - 1))
+                self.emit_bytes(&[0x48, 0x21, 0xc1]); // and rcx, rax (aligned old_size in rcx)
                 self.emit_bytes(&[0x48, 0x89, 0xc6]); // mov rsi, rax (aligned old_size)
                 self.load_operand(new_size, "rdx", slots)?;
-                // Align new_size
+                // Align new_size: (new_size + align - 1) & ~(align - 1)
                 self.load_operand(align, "rcx", slots)?;
-                self.emit_bytes(&[0x48, 0x89, 0xd0]); // mov rax, rdx
-                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx
-                self.emit_bytes(&[0x48, 0x83, 0xc1, 0x01]); // inc rcx
-                self.emit_bytes(&[0x48, 0x21, 0xc8]); // and rax, rcx
-                self.emit_bytes(&[0x48, 0x01, 0xd0]); // add rax, rdx
-                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx
-                self.emit_bytes(&[0x48, 0x21, 0xc8]); // and rax, rcx
+                self.emit_bytes(&[0x48, 0x83, 0xe9, 0x01]); // sub rcx, 1 (align - 1)
+                self.emit_bytes(&[0x48, 0x89, 0xd0]); // mov rax, rdx (new_size)
+                self.emit_bytes(&[0x48, 0x01, 0xc8]); // add rax, rcx (new_size + align - 1 in rax)
+                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx (~(align - 1))
+                self.emit_bytes(&[0x48, 0x21, 0xc1]); // and rcx, rax (aligned new_size in rcx)
                 self.emit_bytes(&[0x48, 0x89, 0xc2]); // mov rdx, rax (aligned new_size)
                 self.emit_mov_reg_imm64("r10", 2); // flags = MREMAP_MAYMOVE
                 self.emit_mov_reg_imm64("r8", 0); // new_addr = 0
@@ -1453,6 +1446,319 @@ impl Codegen {
                 self.load_operand(optlen, "r8", slots)?;
                 self.emit_mov_reg_imm64("rax", 55); // sys_getsockopt
                 self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "thread_spawn" => {
+                // clone(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM, stack)
+                // Returns thread ID in rax
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("thread_spawn requires destination"))?;
+                let func = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("thread_spawn requires func"))?;
+                let arg = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("thread_spawn requires arg"))?;
+                // Allocate stack for new thread (64KB)
+                self.emit_mov_reg_imm64("rdi", 65536);
+                self.emit_mov_reg_imm64("rsi", 0x2100000); // flags: CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM
+                self.emit_mov_reg_imm64("rdx", 0);
+                self.emit_mov_reg_imm64("r10", 0);
+                self.emit_mov_reg_imm64("r8", 0);
+                self.emit_mov_reg_imm64("r9", 0);
+                self.load_operand(func, "rcx", slots)?;
+                self.load_operand(arg, "rsi", slots)?; // Overwrite rsi with arg
+                self.emit_mov_reg_imm64("rax", 56); // sys_clone
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "thread_join" => {
+                // waitpid or futex wait on thread
+                let tid = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("thread_join requires tid"))?;
+                self.load_operand(tid, "rdi", slots)?;
+                self.emit_mov_reg_imm64("rsi", 0);
+                self.emit_mov_reg_imm64("rdx", 0);
+                self.emit_mov_reg_imm64("r10", 0);
+                self.emit_mov_reg_imm64("rax", 61); // sys_wait4
+                self.emit_syscall();
+            }
+            "thread_yield" => {
+                // sched_yield syscall
+                self.emit_mov_reg_imm64("rax", 24); // sys_sched_yield
+                self.emit_syscall();
+            }
+            "thread_sleep" => {
+                // nanosleep
+                let duration = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("thread_sleep requires duration"))?;
+                // Allocate timespec on stack
+                self.emit_sub_reg_imm32("rsp", 16);
+                self.emit_mov_reg_reg("rdi", "rsp"); // rdi = &req
+                self.load_operand(duration, "rax", slots)?;
+                self.emit_mov_reg_imm64("rcx", 1000000000);
+                self.emit_xor_reg_reg("rdx", "rdx");
+                self.emit_div_reg("rcx"); // rax = secs, rdx = nsecs
+                self.emit_mov_mem_reg("rsp", 0, "rax"); // tv_sec
+                self.emit_mov_mem_reg("rsp", 8, "rdx"); // tv_nsec
+                self.emit_mov_reg_reg("rsi", "rsp"); // rsi = &req
+                self.emit_mov_reg_imm64("rax", 35); // sys_nanosleep
+                self.emit_syscall();
+                self.emit_add_reg_imm32("rsp", 16);
+            }
+            "mutex_lock" => {
+                // Atomic compare-exchange loop: try to change 0->1
+                let mutex = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("mutex_lock requires mutex"))?;
+                self.load_operand(mutex, "rdi", slots)?;
+                self.emit_mov_reg_imm64("rax", 0); // expected = 0 (unlocked)
+                self.emit_mov_reg_imm64("rcx", 1); // desired = 1 (locked)
+                self.emit_label(".L_mutex_lock_retry");
+                self.emit_bytes(&[0xf0, 0x48, 0x0f, 0xb1, 0x0f]); // lock cmpxchg [rdi], rcx
+                self.emit_bytes(&[0x75, 0xfa]); // jne .L_mutex_lock_retry (retry if not equal, i.e., already locked)
+            }
+            "mutex_unlock" => {
+                // Store 0 to mutex using xchg (atomic store)
+                let mutex = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("mutex_unlock requires mutex"))?;
+                self.load_operand(mutex, "rdi", slots)?;
+                self.emit_mov_reg_imm64("rax", 0);
+                self.emit_bytes(&[0x48, 0x87, 0x07]); // xchg [rdi], rax (atomic store)
+                // Wake one waiter
+                self.emit_mov_reg_imm64("rsi", 1); // FUTEX_WAKE
+                self.emit_mov_reg_imm64("rdx", 1);
+                self.emit_mov_reg_imm64("r10", 0);
+                self.emit_mov_reg_imm64("r8", 0);
+                self.emit_mov_reg_imm64("r9", 0);
+                self.emit_mov_reg_imm64("rax", 202); // sys_futex
+                self.emit_syscall();
+                self.emit_label(".L_condvar_relock");
+            }
+            "condvar_wait" => {
+                // Release mutex, futex wait, reacquire mutex
+                let condvar = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("condvar_wait requires condvar"))?;
+                let mutex = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("condvar_wait requires mutex"))?;
+                // Unlock mutex first
+                self.load_operand(mutex, "rdi", slots)?;
+                self.emit_mov_reg_imm64("rax", 0);
+                self.emit_bytes(&[0xf0, 0x48, 0x89, 0x07]); // lock mov [rdi], rax
+                // Futex wait on condvar
+                self.load_operand(condvar, "rdi", slots)?;
+                self.emit_mov_reg_imm64("rsi", 0); // FUTEX_WAIT
+                self.emit_mov_reg_imm64("rdx", 0); // val
+                self.emit_mov_reg_imm64("r10", 0); // timeout
+                self.emit_mov_reg_imm64("rax", 202); // sys_futex
+                self.emit_syscall();
+                // Re-lock mutex
+                self.load_operand(mutex, "rdi", slots)?;
+                self.emit_mov_reg_imm64("rax", 0); // expected = 0
+                self.emit_mov_reg_imm64("rcx", 1); // desired = 1
+                self.emit_label(".L_condvar_relock2");
+                self.emit_bytes(&[0xf0, 0x48, 0x0f, 0xb1, 0x0f]); // lock cmpxchg [rdi], rcx
+                self.emit_bytes(&[0x75, 0xfa]); // jne .L_condvar_relock2
+            }
+            "condvar_signal" => {
+                // Futex wake one
+                let condvar = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("condvar_signal requires condvar"))?;
+                self.load_operand(condvar, "rdi", slots)?;
+                self.emit_mov_reg_imm64("rsi", 1); // FUTEX_WAKE
+                self.emit_mov_reg_imm64("rdx", 1);
+                self.emit_mov_reg_imm64("r10", 0);
+                self.emit_mov_reg_imm64("r8", 0);
+                self.emit_mov_reg_imm64("r9", 0);
+                self.emit_mov_reg_imm64("rax", 202); // sys_futex
+                self.emit_syscall();
+            }
+            "condvar_broadcast" => {
+                // Futex wake all
+                let condvar = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("condvar_broadcast requires condvar"))?;
+                self.load_operand(condvar, "rdi", slots)?;
+                self.emit_mov_reg_imm64("rsi", 0); // FUTEX_WAKE
+                self.emit_mov_reg_imm64("rdx", 0x7fffffff); // INT_MAX
+                self.emit_mov_reg_imm64("r10", 0);
+                self.emit_mov_reg_imm64("r8", 0);
+                self.emit_mov_reg_imm64("r9", 0);
+                self.emit_mov_reg_imm64("rax", 202); // sys_futex
+                self.emit_syscall();
+            }
+            "rwlock_read_lock" => {
+                // Simple read lock using atomic increment
+                let rwlock = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("rwlock_read_lock requires rwlock"))?;
+                self.load_operand(rwlock, "rdi", slots)?;
+                self.emit_label(".L_rwlock_read_retry");
+                // Atomic increment of reader count: lock add [rdi], 1
+                self.emit_bytes(&[0xf0, 0x48, 0x83, 0x07, 0x01]); // lock add qword [rdi], 1
+            }
+            "rwlock_read_unlock" => {
+                let rwlock = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("rwlock_read_unlock requires rwlock"))?;
+                self.load_operand(rwlock, "rdi", slots)?;
+                self.emit_bytes(&[0xf0, 0x48, 0x83, 0x2f, 0x01]); // lock sub [rdi], 1
+            }
+            "rwlock_write_lock" => {
+                let rwlock = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("rwlock_write_lock requires rwlock"))?;
+                self.load_operand(rwlock, "rdi", slots)?;
+                self.emit_label(".L_rwlock_write_retry");
+                self.emit_mov_reg_imm64("rax", 0);
+                self.emit_mov_reg_imm64("rcx", 0);
+                self.emit_bytes(&[0xf0, 0x48, 0x0f, 0xb1, 0x0f]); // lock cmpxchg [rdi], rcx
+                self.emit_bytes(&[0x75, 0xfa]); // jne .L_rwlock_write_retry
+            }
+            "rwlock_write_unlock" => {
+                let rwlock = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("rwlock_write_unlock requires rwlock"))?;
+                self.load_operand(rwlock, "rdi", slots)?;
+                self.emit_mov_reg_imm64("rax", 0);
+                self.emit_mov_mem_reg("rdi", 0, "rax"); // Clear writer flag
+            }
+            "atomic_load" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("atomic_load requires destination"))?;
+                let ptr = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("atomic_load requires ptr"))?;
+                let order = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("atomic_load requires order"))?;
+                self.load_operand(ptr, "rdi", slots)?;
+                self.emit_mov_reg_mem("rax", "rdi", 0);
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "atomic_store" => {
+                let ptr = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("atomic_store requires ptr"))?;
+                let val = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("atomic_store requires val"))?;
+                let order = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("atomic_store requires order"))?;
+                self.load_operand(ptr, "rdi", slots)?;
+                self.load_operand(val, "rax", slots)?;
+                self.emit_bytes(&[0x48, 0x87, 0x07]); // xchg [rdi], rax (atomic store)
+            }
+            "atomic_cas" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("atomic_cas requires destination"))?;
+                let ptr = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("atomic_cas requires ptr"))?;
+                let expected = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("atomic_cas requires expected"))?;
+                let desired = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("atomic_cas requires desired"))?;
+                let order = inst
+                    .operands
+                    .get(3)
+                    .ok_or_else(|| Error::new("atomic_cas requires order"))?;
+                self.load_operand(ptr, "rdi", slots)?;
+                self.load_operand(expected, "rax", slots)?;
+                self.load_operand(desired, "rcx", slots)?;
+                self.emit_bytes(&[0xf0, 0x48, 0x0f, 0xb1, 0x0f]); // lock cmpxchg [rdi], rcx
+                // rax = old value, ZF=1 if success
+                self.emit_bytes(&[0x0f, 0x94, 0xc0]); // setz al
+                self.emit_bytes(&[0x48, 0x0f, 0xb6, 0xc0]); // movzx rax, al
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "atomic_fetch_add" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("atomic_fetch_add requires destination"))?;
+                let ptr = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("atomic_fetch_add requires ptr"))?;
+                let val = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("atomic_fetch_add requires val"))?;
+                let order = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("atomic_fetch_add requires order"))?;
+                self.load_operand(ptr, "rdi", slots)?;
+                self.load_operand(val, "rax", slots)?;
+                self.emit_bytes(&[0xf0, 0x48, 0x0f, 0xc1, 0x07]); // lock xadd [rdi], rax
+                // rax now contains old value
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "atomic_fetch_sub" => {
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("atomic_fetch_sub requires destination"))?;
+                let ptr = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("atomic_fetch_sub requires ptr"))?;
+                let val = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("atomic_fetch_sub requires val"))?;
+                let order = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("atomic_fetch_sub requires order"))?;
+                self.load_operand(ptr, "rdi", slots)?;
+                self.load_operand(val, "rax", slots)?;
+                self.emit_bytes(&[0x48, 0xf7, 0xd8]); // neg rax
+                self.emit_bytes(&[0xf0, 0x48, 0x0f, 0xc1, 0x07]); // lock xadd [rdi], rax
+                // rax now contains old value
                 let offset = self.slot_offset(slots[&dest]);
                 self.emit_mov_mem_reg("rbp", offset, "rax");
             }

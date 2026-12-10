@@ -856,7 +856,223 @@ impl NormalLowerer {
                         _ => return Err(Error::new(format!("unknown std.net operation `{name}`"))),
                     }
                 }
-
+                // std.thread functions
+                if name.starts_with("std.thread.") {
+                    let result = self.fresh_temp();
+                    match name.as_str() {
+                        "std.thread.spawn" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.thread.spawn takes exactly 2 arguments (func, arg)"));
+                            }
+                            let func = self.eval_expr(&args[0])?;
+                            let arg = self.eval_expr(&args[1])?;
+                            // Use clone syscall with CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM
+                            // For simplicity, we'll use a special thread_spawn op
+                            self.emit("thread_spawn", Some(result.clone()), vec![Operand::Reg(func), Operand::Reg(arg)]);
+                            return Ok(result);
+                        }
+                        "std.thread.join" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.thread.join takes exactly 1 argument (thread_id)"));
+                            }
+                            let tid = self.eval_expr(&args[0])?;
+                            // Use waitpid-like syscall or futex wait
+                            self.emit("thread_join", None, vec![Operand::Reg(tid)]);
+                            return Ok(result);
+                        }
+                        "std.thread.detach" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.thread.detach takes exactly 1 argument (thread_id)"));
+                            }
+                            let tid = self.eval_expr(&args[0])?;
+                            // Detach is a no-op in this simple model
+                            self.emit("const", Some(result.clone()), vec![Operand::Int(0)]);
+                            return Ok(result);
+                        }
+                        "std.thread.yield_now" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.thread.yield_now takes no arguments"));
+                            }
+                            // sched_yield syscall
+                            self.emit("thread_yield", None, vec![]);
+                            return Ok(result);
+                        }
+                        "std.thread.sleep" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.thread.sleep takes exactly 1 argument (duration_ns)"));
+                            }
+                            let duration = self.eval_expr(&args[0])?;
+                            self.emit("thread_sleep", None, vec![Operand::Reg(duration)]);
+                            return Ok(result);
+                        }
+                        _ => return Err(Error::new(format!("unknown std.thread operation `{name}`"))),
+                    }
+                }
+                // std.sync functions
+                if name.starts_with("std.sync.") {
+                    let result = self.fresh_temp();
+                    match name.as_str() {
+                        "std.sync.mutex_new" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.sync.mutex_new takes no arguments"));
+                            }
+                            // Allocate mutex struct (futex-based): 8 bytes for futex value
+                            let ptr = self.fresh_temp();
+                            self.emit("alloc_alloc", Some(ptr.clone()), vec![Operand::Int(8), Operand::Int(8)]);
+                            self.emit("copy", Some(result.clone()), vec![Operand::Reg(ptr)]);
+                            return Ok(result);
+                        }
+                        "std.sync.mutex_lock" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.mutex_lock takes exactly 1 argument (mutex_ptr)"));
+                            }
+                            let mutex = self.eval_expr(&args[0])?;
+                            // futex wait with FUTEX_LOCK_PI or simple atomic exchange loop
+                            self.emit("mutex_lock", None, vec![Operand::Reg(mutex)]);
+                            return Ok(result);
+                        }
+                        "std.sync.mutex_unlock" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.mutex_unlock takes exactly 1 argument (mutex_ptr)"));
+                            }
+                            let mutex = self.eval_expr(&args[0])?;
+                            self.emit("mutex_unlock", None, vec![Operand::Reg(mutex)]);
+                            return Ok(result);
+                        }
+                        "std.sync.condvar_new" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.sync.condvar_new takes no arguments"));
+                            }
+                            // Allocate condvar struct: 8 bytes for futex value
+                            let ptr = self.fresh_temp();
+                            self.emit("alloc_alloc", Some(ptr.clone()), vec![Operand::Int(8), Operand::Int(8)]);
+                            self.emit("copy", Some(result.clone()), vec![Operand::Reg(ptr)]);
+                            return Ok(result);
+                        }
+                        "std.sync.condvar_wait" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.sync.condvar_wait takes exactly 2 arguments (condvar_ptr, mutex_ptr)"));
+                            }
+                            let condvar = self.eval_expr(&args[0])?;
+                            let mutex = self.eval_expr(&args[1])?;
+                            // Release mutex, wait on condvar futex, reacquire mutex
+                            self.emit("condvar_wait", None, vec![Operand::Reg(condvar), Operand::Reg(mutex)]);
+                            return Ok(result);
+                        }
+                        "std.sync.condvar_signal" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.condvar_signal takes exactly 1 argument (condvar_ptr)"));
+                            }
+                            let condvar = self.eval_expr(&args[0])?;
+                            self.emit("condvar_signal", None, vec![Operand::Reg(condvar)]);
+                            return Ok(result);
+                        }
+                        "std.sync.condvar_broadcast" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.condvar_broadcast takes exactly 1 argument (condvar_ptr)"));
+                            }
+                            let condvar = self.eval_expr(&args[0])?;
+                            self.emit("condvar_broadcast", None, vec![Operand::Reg(condvar)]);
+                            return Ok(result);
+                        }
+                        "std.sync.rwlock_new" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.sync.rwlock_new takes no arguments"));
+                            }
+                            // Allocate rwlock struct: 16 bytes (writer_futex + reader_count)
+                            let ptr = self.fresh_temp();
+                            self.emit("alloc_alloc", Some(ptr.clone()), vec![Operand::Int(16), Operand::Int(16)]);
+                            self.emit("copy", Some(result.clone()), vec![Operand::Reg(ptr)]);
+                            return Ok(result);
+                        }
+                        "std.sync.rwlock_read_lock" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.rwlock_read_lock takes exactly 1 argument (rwlock_ptr)"));
+                            }
+                            let rwlock = self.eval_expr(&args[0])?;
+                            self.emit("rwlock_read_lock", None, vec![Operand::Reg(rwlock)]);
+                            return Ok(result);
+                        }
+                        "std.sync.rwlock_read_unlock" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.rwlock_read_unlock takes exactly 1 argument (rwlock_ptr)"));
+                            }
+                            let rwlock = self.eval_expr(&args[0])?;
+                            self.emit("rwlock_read_unlock", None, vec![Operand::Reg(rwlock)]);
+                            return Ok(result);
+                        }
+                        "std.sync.rwlock_write_lock" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.rwlock_write_lock takes exactly 1 argument (rwlock_ptr)"));
+                            }
+                            let rwlock = self.eval_expr(&args[0])?;
+                            self.emit("rwlock_write_lock", None, vec![Operand::Reg(rwlock)]);
+                            return Ok(result);
+                        }
+                        "std.sync.rwlock_write_unlock" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.rwlock_write_unlock takes exactly 1 argument (rwlock_ptr)"));
+                            }
+                            let rwlock = self.eval_expr(&args[0])?;
+                            self.emit("rwlock_write_unlock", None, vec![Operand::Reg(rwlock)]);
+                            return Ok(result);
+                        }
+                        "std.sync.atomic_load" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.sync.atomic_load takes exactly 2 arguments (ptr, order)"));
+                            }
+                            let ptr = self.eval_expr(&args[0])?;
+                            let order = self.eval_expr(&args[1])?;
+                            // Simple load from memory
+                            self.emit("atomic_load", Some(result.clone()), vec![Operand::Reg(ptr), Operand::Reg(order)]);
+                            return Ok(result);
+                        }
+                        "std.sync.atomic_store" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.sync.atomic_store takes exactly 3 arguments (ptr, val, order)"));
+                            }
+                            let ptr = self.eval_expr(&args[0])?;
+                            let val = self.eval_expr(&args[1])?;
+                            let order = self.eval_expr(&args[2])?;
+                            self.emit("atomic_store", None, vec![Operand::Reg(ptr), Operand::Reg(val), Operand::Reg(order)]);
+                            return Ok(result);
+                        }
+                        "std.sync.atomic_cas" => {
+                            if args.len() != 4 {
+                                return Err(Error::new("std.sync.atomic_cas takes exactly 4 arguments (ptr, expected, desired, order)"));
+                            }
+                            let ptr = self.eval_expr(&args[0])?;
+                            let expected = self.eval_expr(&args[1])?;
+                            let desired = self.eval_expr(&args[2])?;
+                            let order = self.eval_expr(&args[3])?;
+                            // Use cmpxchg instruction
+                            self.emit("atomic_cas", Some(result.clone()), vec![Operand::Reg(ptr), Operand::Reg(expected), Operand::Reg(desired), Operand::Reg(order)]);
+                            return Ok(result);
+                        }
+                        "std.sync.atomic_fetch_add" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.sync.atomic_fetch_add takes exactly 3 arguments (ptr, val, order)"));
+                            }
+                            let ptr = self.eval_expr(&args[0])?;
+                            let val = self.eval_expr(&args[1])?;
+                            let order = self.eval_expr(&args[2])?;
+                            self.emit("atomic_fetch_add", Some(result.clone()), vec![Operand::Reg(ptr), Operand::Reg(val), Operand::Reg(order)]);
+                            return Ok(result);
+                        }
+                        "std.sync.atomic_fetch_sub" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.sync.atomic_fetch_sub takes exactly 3 arguments (ptr, val, order)"));
+                            }
+                            let ptr = self.eval_expr(&args[0])?;
+                            let val = self.eval_expr(&args[1])?;
+                            let order = self.eval_expr(&args[2])?;
+                            self.emit("atomic_fetch_sub", Some(result.clone()), vec![Operand::Reg(ptr), Operand::Reg(val), Operand::Reg(order)]);
+                            return Ok(result);
+                        }
+                        _ => return Err(Error::new(format!("unknown std.sync operation `{name}`"))),
+                    }
+                }
+                // Fallback: unknown function, treat as external call
                 let mut operands = Vec::new();
                 operands.push(Operand::Symbol(name.clone()));
 

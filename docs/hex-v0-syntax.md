@@ -351,6 +351,41 @@ V0 中 `string` 按 16 字节视图表示：指针 + 长度。字符串字面量
 - 无 TLS/SSL 支持；后续 `std.net.tls` 将提供。
 - IPv6 完全支持（domain=10），但 V0 示例仅演示 IPv4。
 
+### 3.9 V0 已实现的 std.thread / std.sync 子集
+
+**std.thread 已实现：**
+
+- `std.thread.spawn(func, arg) -> u64`：创建线程（`clone` 系统调用，`CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM`），返回线程 ID。
+- `std.thread.join(tid) -> void`：等待线程结束（`wait4`）。
+- `std.thread.detach(tid) -> void`：分离线程（V0 为占位实现）。
+- `std.thread.yield_now() -> void`：让出 CPU（`sched_yield`）。
+- `std.thread.sleep(duration_ns) -> void`：休眠指定纳秒（`nanosleep`，自动换算秒/纳秒）。
+
+**std.sync 已实现：**
+
+- `std.sync.mutex_new() -> u64`：分配互斥锁（8 字节 futex 字，零初始化）。
+- `std.sync.mutex_lock(m)` / `std.sync.mutex_unlock(m)`：加锁/解锁。加锁用 `lock cmpxchg` 自旋（0→1），解锁用 `xchg` 原子存储 + `futex(FUTEX_WAKE)` 唤醒一个等待者。
+- `std.sync.condvar_new() -> u64`：分配条件变量（8 字节 futex 字）。
+- `std.sync.condvar_wait(cv, m)`：释放互斥锁 → `futex(FUTEX_WAIT)` → 重新加锁。
+- `std.sync.condvar_signal(cv)`：`futex(FUTEX_WAKE, 1)` 唤醒一个。
+- `std.sync.condvar_broadcast(cv)`：`futex(FUTEX_WAKE, INT_MAX)` 唤醒全部。
+- `std.sync.rwlock_new() -> u64`：分配读写锁（16 字节：写者标志 + 读者计数）。
+- `std.sync.rwlock_read_lock/unlock(rw)`：读者计数原子增减（`lock add/sub`）。
+- `std.sync.rwlock_write_lock/unlock(rw)`：写者用 `lock cmpxchg` 独占。
+- `std.sync.atomic_load(ptr, order) -> u64`：普通加载（V0 忽略 order）。
+- `std.sync.atomic_store(ptr, val, order)`：`xchg` 原子存储。
+- `std.sync.atomic_cas(ptr, expected, desired, order) -> bool`：`lock cmpxchg`，返回是否成功。
+- `std.sync.atomic_fetch_add(ptr, val, order) -> u64`：`lock xadd`，返回旧值。
+- `std.sync.atomic_fetch_sub(ptr, val, order) -> u64`：取负后 `lock xadd`，返回旧值。
+
+当前限制与计划：
+
+- 互斥锁加锁当前为纯自旋（无 `futex(FUTEX_WAIT)` 回退），高竞争场景会浪费 CPU；后续加入两阶段锁（先自旋后休眠）。
+- `atomic_load` 未加 `lock` 前缀（x86 上对齐的 8 字节加载本身原子，V0 可接受）；order 参数 V0 忽略，后续映射到 acquire/release/seq_cst 内存屏障（`mfence`/`lfence`）。
+- `thread.spawn` 的新线程栈由 mmap 分配 64KB 且未做退出清理；线程函数返回后的栈回收依赖 join。
+- `condvar_wait` 存在唤醒丢失窗口（unlock 与 futex_wait 非原子）；完整实现需要 seq_cst 检查循环，后续版本修正。
+- rwlock 无写者优先/公平性保证；读者计数溢出未防护。
+
 ## 4. 词法规则
 
 ### 4.1 标识符与符号

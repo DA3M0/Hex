@@ -1,0 +1,26 @@
+module sync_ops
+target x86_64
+
+entry func @main() -> i32 {
+    // Mutex: lock and unlock
+    let m: u64 = std.sync.mutex_new()
+    std.sync.mutex_lock(m)
+    std.sync.mutex_unlock(m)
+
+    // Atomic operations
+    let counter: u64 = std.alloc.alloc(8, 8)
+    std.sync.atomic_store(counter, 100, 0)
+    let old_add: u64 = std.sync.atomic_fetch_add(counter, 10, 0)
+    let old_sub: u64 = std.sync.atomic_fetch_sub(counter, 5, 0)
+    let current: u64 = std.sync.atomic_load(counter, 0)
+
+    // CAS: compare-and-swap
+    let swapped: bool = std.sync.atomic_cas(counter, 105, 200, 0)
+
+    std.alloc.dealloc(counter, 8, 8)
+
+    // Thread yield
+    std.thread.yield_now()
+
+    return 0
+}

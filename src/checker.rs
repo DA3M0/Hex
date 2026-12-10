@@ -61,6 +61,30 @@ pub fn check(program: &Program) -> Result<(), Error> {
     function_arities.insert("std.net.close".to_string(), 1); // sockfd
     function_arities.insert("std.net.setsockopt".to_string(), 5); // sockfd, level, optname, optval, optlen
     function_arities.insert("std.net.getsockopt".to_string(), 5); // sockfd, level, optname, optval, optlen
+    // Built-in std.thread functions
+    function_arities.insert("std.thread.spawn".to_string(), 2); // func, arg
+    function_arities.insert("std.thread.join".to_string(), 1); // thread_id
+    function_arities.insert("std.thread.detach".to_string(), 1); // thread_id
+    function_arities.insert("std.thread.yield_now".to_string(), 0);
+    function_arities.insert("std.thread.sleep".to_string(), 1); // duration_ns
+    // Built-in std.sync functions
+    function_arities.insert("std.sync.mutex_new".to_string(), 0);
+    function_arities.insert("std.sync.mutex_lock".to_string(), 1); // mutex_ptr
+    function_arities.insert("std.sync.mutex_unlock".to_string(), 1); // mutex_ptr
+    function_arities.insert("std.sync.condvar_new".to_string(), 0);
+    function_arities.insert("std.sync.condvar_wait".to_string(), 2); // condvar_ptr, mutex_ptr
+    function_arities.insert("std.sync.condvar_signal".to_string(), 1); // condvar_ptr
+    function_arities.insert("std.sync.condvar_broadcast".to_string(), 1); // condvar_ptr
+    function_arities.insert("std.sync.rwlock_new".to_string(), 0);
+    function_arities.insert("std.sync.rwlock_read_lock".to_string(), 1); // rwlock_ptr
+    function_arities.insert("std.sync.rwlock_read_unlock".to_string(), 1); // rwlock_ptr
+    function_arities.insert("std.sync.rwlock_write_lock".to_string(), 1); // rwlock_ptr
+    function_arities.insert("std.sync.rwlock_write_unlock".to_string(), 1); // rwlock_ptr
+    function_arities.insert("std.sync.atomic_load".to_string(), 2); // ptr, order
+    function_arities.insert("std.sync.atomic_store".to_string(), 3); // ptr, val, order
+    function_arities.insert("std.sync.atomic_cas".to_string(), 4); // ptr, expected, desired, order
+    function_arities.insert("std.sync.atomic_fetch_add".to_string(), 3); // ptr, val, order
+    function_arities.insert("std.sync.atomic_fetch_sub".to_string(), 3); // ptr, val, order
 
     for global in &program.globals {
         if !global_names.insert(global.name.clone()) {
@@ -578,6 +602,132 @@ impl<'a> FunctionChecker<'a> {
                             }
                         }
                         _ => return Err(Error::new(format!("unknown std.net operation `{name}`"))),
+                    }
+                    return Ok(());
+                }
+
+                // std.thread functions
+                if name.starts_with("std.thread.") {
+                    match name.as_str() {
+                        "std.thread.spawn" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.thread.spawn takes exactly 2 arguments (func, arg)"));
+                            }
+                        }
+                        "std.thread.join" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.thread.join takes exactly 1 argument (thread_id)"));
+                            }
+                        }
+                        "std.thread.detach" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.thread.detach takes exactly 1 argument (thread_id)"));
+                            }
+                        }
+                        "std.thread.yield_now" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.thread.yield_now takes no arguments"));
+                            }
+                        }
+                        "std.thread.sleep" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.thread.sleep takes exactly 1 argument (duration_ns)"));
+                            }
+                        }
+                        _ => return Err(Error::new(format!("unknown std.thread operation `{name}`"))),
+                    }
+                    return Ok(());
+                }
+
+                // std.sync functions
+                if name.starts_with("std.sync.") {
+                    match name.as_str() {
+                        "std.sync.mutex_new" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.sync.mutex_new takes no arguments"));
+                            }
+                        }
+                        "std.sync.mutex_lock" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.mutex_lock takes exactly 1 argument (mutex_ptr)"));
+                            }
+                        }
+                        "std.sync.mutex_unlock" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.mutex_unlock takes exactly 1 argument (mutex_ptr)"));
+                            }
+                        }
+                        "std.sync.condvar_new" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.sync.condvar_new takes no arguments"));
+                            }
+                        }
+                        "std.sync.condvar_wait" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.sync.condvar_wait takes exactly 2 arguments (condvar_ptr, mutex_ptr)"));
+                            }
+                        }
+                        "std.sync.condvar_signal" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.condvar_signal takes exactly 1 argument (condvar_ptr)"));
+                            }
+                        }
+                        "std.sync.condvar_broadcast" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.condvar_broadcast takes exactly 1 argument (condvar_ptr)"));
+                            }
+                        }
+                        "std.sync.rwlock_new" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.sync.rwlock_new takes no arguments"));
+                            }
+                        }
+                        "std.sync.rwlock_read_lock" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.rwlock_read_lock takes exactly 1 argument (rwlock_ptr)"));
+                            }
+                        }
+                        "std.sync.rwlock_read_unlock" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.rwlock_read_unlock takes exactly 1 argument (rwlock_ptr)"));
+                            }
+                        }
+                        "std.sync.rwlock_write_lock" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.rwlock_write_lock takes exactly 1 argument (rwlock_ptr)"));
+                            }
+                        }
+                        "std.sync.rwlock_write_unlock" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.rwlock_write_unlock takes exactly 1 argument (rwlock_ptr)"));
+                            }
+                        }
+                        "std.sync.atomic_load" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.sync.atomic_load takes exactly 2 arguments (ptr, order)"));
+                            }
+                        }
+                        "std.sync.atomic_store" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.sync.atomic_store takes exactly 3 arguments (ptr, val, order)"));
+                            }
+                        }
+                        "std.sync.atomic_cas" => {
+                            if args.len() != 4 {
+                                return Err(Error::new("std.sync.atomic_cas takes exactly 4 arguments (ptr, expected, desired, order)"));
+                            }
+                        }
+                        "std.sync.atomic_fetch_add" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.sync.atomic_fetch_add takes exactly 3 arguments (ptr, val, order)"));
+                            }
+                        }
+                        "std.sync.atomic_fetch_sub" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.sync.atomic_fetch_sub takes exactly 3 arguments (ptr, val, order)"));
+                            }
+                        }
+                        _ => return Err(Error::new(format!("unknown std.sync operation `{name}`"))),
                     }
                     return Ok(());
                 }
@@ -1144,6 +1294,172 @@ impl<'a> FunctionChecker<'a> {
                             Ok(Type::new(TypeKind::Int { signed: true, bits: 32 }))
                         }
                         _ => Err(Error::new(format!("unknown std.net operation `{name}`"))),
+                    };
+                }
+                // std.thread functions
+                if name.starts_with("std.thread.") {
+                    return match name.as_str() {
+                        "std.thread.spawn" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.thread.spawn takes exactly 2 arguments (func, arg)"));
+                            }
+                            // Returns thread ID (u64)
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.thread.join" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.thread.join takes exactly 1 argument (thread_id)"));
+                            }
+                            // Returns void
+                            Ok(Type::new(TypeKind::Void))
+                        }
+                        "std.thread.detach" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.thread.detach takes exactly 1 argument (thread_id)"));
+                            }
+                            // Returns void
+                            Ok(Type::new(TypeKind::Void))
+                        }
+                        "std.thread.yield_now" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.thread.yield_now takes no arguments"));
+                            }
+                            // Returns void
+                            Ok(Type::new(TypeKind::Void))
+                        }
+                        "std.thread.sleep" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.thread.sleep takes exactly 1 argument (duration_ns)"));
+                            }
+                            // Returns void
+                            Ok(Type::new(TypeKind::Void))
+                        }
+                        _ => Err(Error::new(format!("unknown std.thread operation `{name}`"))),
+                    };
+                }
+                // std.sync functions
+                if name.starts_with("std.sync.") {
+                    return match name.as_str() {
+                        "std.sync.mutex_new" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.sync.mutex_new takes no arguments"));
+                            }
+                            // Returns mutex pointer (u64)
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.sync.mutex_lock" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.mutex_lock takes exactly 1 argument (mutex_ptr)"));
+                            }
+                            // Returns void
+                            Ok(Type::new(TypeKind::Void))
+                        }
+                        "std.sync.mutex_unlock" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.mutex_unlock takes exactly 1 argument (mutex_ptr)"));
+                            }
+                            // Returns void
+                            Ok(Type::new(TypeKind::Void))
+                        }
+                        "std.sync.condvar_new" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.sync.condvar_new takes no arguments"));
+                            }
+                            // Returns condvar pointer (u64)
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.sync.condvar_wait" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.sync.condvar_wait takes exactly 2 arguments (condvar_ptr, mutex_ptr)"));
+                            }
+                            // Returns void
+                            Ok(Type::new(TypeKind::Void))
+                        }
+                        "std.sync.condvar_signal" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.condvar_signal takes exactly 1 argument (condvar_ptr)"));
+                            }
+                            // Returns void
+                            Ok(Type::new(TypeKind::Void))
+                        }
+                        "std.sync.condvar_broadcast" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.condvar_broadcast takes exactly 1 argument (condvar_ptr)"));
+                            }
+                            // Returns void
+                            Ok(Type::new(TypeKind::Void))
+                        }
+                        "std.sync.rwlock_new" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.sync.rwlock_new takes no arguments"));
+                            }
+                            // Returns rwlock pointer (u64)
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.sync.rwlock_read_lock" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.rwlock_read_lock takes exactly 1 argument (rwlock_ptr)"));
+                            }
+                            // Returns void
+                            Ok(Type::new(TypeKind::Void))
+                        }
+                        "std.sync.rwlock_read_unlock" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.rwlock_read_unlock takes exactly 1 argument (rwlock_ptr)"));
+                            }
+                            // Returns void
+                            Ok(Type::new(TypeKind::Void))
+                        }
+                        "std.sync.rwlock_write_lock" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.rwlock_write_lock takes exactly 1 argument (rwlock_ptr)"));
+                            }
+                            // Returns void
+                            Ok(Type::new(TypeKind::Void))
+                        }
+                        "std.sync.rwlock_write_unlock" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.sync.rwlock_write_unlock takes exactly 1 argument (rwlock_ptr)"));
+                            }
+                            // Returns void
+                            Ok(Type::new(TypeKind::Void))
+                        }
+                        "std.sync.atomic_load" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.sync.atomic_load takes exactly 2 arguments (ptr, order)"));
+                            }
+                            // Returns loaded value (u64)
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.sync.atomic_store" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.sync.atomic_store takes exactly 3 arguments (ptr, val, order)"));
+                            }
+                            // Returns void
+                            Ok(Type::new(TypeKind::Void))
+                        }
+                        "std.sync.atomic_cas" => {
+                            if args.len() != 4 {
+                                return Err(Error::new("std.sync.atomic_cas takes exactly 4 arguments (ptr, expected, desired, order)"));
+                            }
+                            // Returns bool (success)
+                            Ok(Type::new(TypeKind::Bool))
+                        }
+                        "std.sync.atomic_fetch_add" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.sync.atomic_fetch_add takes exactly 3 arguments (ptr, val, order)"));
+                            }
+                            // Returns old value (u64)
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.sync.atomic_fetch_sub" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.sync.atomic_fetch_sub takes exactly 3 arguments (ptr, val, order)"));
+                            }
+                            // Returns old value (u64)
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        _ => Err(Error::new(format!("unknown std.sync operation `{name}`"))),
                     };
                 }
                 if let Some(arity) = self.functions.get(name) {
