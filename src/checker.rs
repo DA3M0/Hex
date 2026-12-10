@@ -41,6 +41,13 @@ pub fn check(program: &Program) -> Result<(), Error> {
     function_arities.insert("std.alloc.alloc".to_string(), 2); // size, align
     function_arities.insert("std.alloc.dealloc".to_string(), 3); // ptr, size, align
     function_arities.insert("std.alloc.realloc".to_string(), 4); // ptr, old_size, new_size, align
+    // Built-in std.time functions
+    function_arities.insert("std.time.now".to_string(), 0);
+    function_arities.insert("std.time.now_ns".to_string(), 0);
+    function_arities.insert("std.time.sleep".to_string(), 1);
+    function_arities.insert("std.time.sleep_ns".to_string(), 1);
+    function_arities.insert("std.time.mono_now".to_string(), 0);
+    function_arities.insert("std.time.mono_now_ns".to_string(), 0);
 
     for global in &program.globals {
         if !global_names.insert(global.name.clone()) {
@@ -452,6 +459,44 @@ impl<'a> FunctionChecker<'a> {
                             }
                         }
                         _ => return Err(Error::new(format!("unknown std.alloc operation `{name}`"))),
+                    }
+                    return Ok(());
+                }
+
+                // std.time functions
+                if name.starts_with("std.time.") {
+                    match name.as_str() {
+                        "std.time.now" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.time.now takes no arguments"));
+                            }
+                        }
+                        "std.time.now_ns" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.time.now_ns takes no arguments"));
+                            }
+                        }
+                        "std.time.sleep" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.time.sleep takes exactly one argument (seconds)"));
+                            }
+                        }
+                        "std.time.sleep_ns" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.time.sleep_ns takes exactly one argument (nanoseconds)"));
+                            }
+                        }
+                        "std.time.mono_now" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.time.mono_now takes no arguments"));
+                            }
+                        }
+                        "std.time.mono_now_ns" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.time.mono_now_ns takes no arguments"));
+                            }
+                        }
+                        _ => return Err(Error::new(format!("unknown std.time operation `{name}`"))),
                     }
                     return Ok(());
                 }
@@ -884,6 +929,50 @@ impl<'a> FunctionChecker<'a> {
                             Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
                         }
                         _ => Err(Error::new(format!("unknown std.alloc operation `{name}`"))),
+                    };
+                }
+                // std.time functions
+                if name.starts_with("std.time.") {
+                    return match name.as_str() {
+                        "std.time.now" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.time.now takes no arguments"));
+                            }
+                            // Returns (seconds, nanoseconds) as u64 tuple - but we return seconds as u64 for simplicity
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.time.now_ns" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.time.now_ns takes no arguments"));
+                            }
+                            // Returns nanoseconds since epoch as u64
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.time.sleep" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.time.sleep takes exactly one argument (seconds)"));
+                            }
+                            Ok(Type::new(TypeKind::Void))
+                        }
+                        "std.time.sleep_ns" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.time.sleep_ns takes exactly one argument (nanoseconds)"));
+                            }
+                            Ok(Type::new(TypeKind::Void))
+                        }
+                        "std.time.mono_now" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.time.mono_now takes no arguments"));
+                            }
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.time.mono_now_ns" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.time.mono_now_ns takes no arguments"));
+                            }
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        _ => Err(Error::new(format!("unknown std.time operation `{name}`"))),
                     };
                 }
                 if let Some(arity) = self.functions.get(name) {

@@ -306,6 +306,26 @@ V0 中 `string` 按 16 字节视图表示：指针 + 长度。字符串字面量
 - 无内存池/arena 机制；大对象直接 mmap，小对象后续由 `std.buf` 或 `std.alloc` 的池化层处理。
 - `mmap`/`munmap`/`mremap` 暴露底层参数，供高级用法（如文件映射、共享内存、huge pages）。
 
+### 3.7 V0 已实现的 std.time 子集
+
+已实现：
+
+- `std.time.now() -> u64`：返回当前时间（秒），使用 `clock_gettime(CLOCK_REALTIME)`。
+- `std.time.now_ns() -> u64`：返回当前时间（纳秒），使用 `clock_gettime(CLOCK_REALTIME)` 计算 `tv_sec * 1e9 + tv_nsec`。
+- `std.time.mono_now() -> u64`：返回单调时钟当前时间（秒），使用 `clock_gettime(CLOCK_MONOTONIC)`。
+- `std.time.mono_now_ns() -> u64`：返回单调时钟当前时间（纳秒），使用 `clock_gettime(CLOCK_MONOTONIC)`。
+- `std.time.sleep(seconds: u64) -> void`：休眠指定秒数，使用 `nanosleep`。
+- `std.time.sleep_ns(nanoseconds: u64) -> void`：休眠指定纳秒数，使用 `nanosleep`。
+
+当前限制与计划：
+
+- 所有时间函数使用 `clock_gettime`/`nanosleep` 直接系统调用，无 libc 依赖。
+- `now`/`now_ns` 返回裸 `u64`，不使用 `Result`；V0 依赖调用者检查（失败极少见，通常只在内核不支持时发生）。后续版本将改为 `Result[u64, std.errno]`。
+- `sleep`/`sleep_ns` 使用 `nanosleep`，被信号中断时不重试；后续版本将自动重试剩余时间。
+- 单调时钟（`CLOCK_MONOTONIC`）不受系统时间调整影响，适合测量间隔；实时时钟（`CLOCK_REALTIME`）受 NTP/手动调整影响。
+- 纳秒精度依赖硬件时钟精度，实际分辨率通常为微秒级。
+- 后续计划：`std.time.duration` 类型、`std.time.Instant`/`Duration` 高级 API、`std.time.format`/`parse` 支持。
+
 ## 4. 词法规则
 
 ### 4.1 标识符与符号

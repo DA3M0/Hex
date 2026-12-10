@@ -988,6 +988,117 @@ impl Codegen {
                 let offset = self.slot_offset(slots[&dest]);
                 self.emit_mov_mem_reg("rbp", offset, "rax");
             }
+            "time_now" => {
+                // clock_gettime(CLOCK_REALTIME, &ts)
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("time_now requires destination"))?;
+                // Allocate timespec on stack (16 bytes: tv_sec + tv_nsec)
+                self.emit_sub_reg_imm32("rsp", 16);
+                self.emit_mov_reg_imm64("rdi", 0); // CLOCK_REALTIME = 0
+                self.emit_mov_reg_reg("rsi", "rsp"); // rsi = &ts
+                self.emit_mov_reg_imm64("rax", 228); // sys_clock_gettime
+                self.emit_syscall();
+                // Read tv_sec from stack
+                self.emit_mov_reg_mem("rax", "rsp", 0);
+                self.emit_add_reg_imm32("rsp", 16);
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "time_now_ns" => {
+                // clock_gettime(CLOCK_REALTIME, &ts) -> return nanoseconds
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("time_now_ns requires destination"))?;
+                self.emit_sub_reg_imm32("rsp", 16);
+                self.emit_mov_reg_imm64("rdi", 0); // CLOCK_REALTIME = 0
+                self.emit_mov_reg_reg("rsi", "rsp"); // rsi = &ts
+                self.emit_mov_reg_imm64("rax", 228); // sys_clock_gettime
+                self.emit_syscall();
+                // Read tv_sec and tv_nsec, compute total ns
+                self.emit_mov_reg_mem("rax", "rsp", 0); // tv_sec
+                self.emit_mov_reg_mem("rcx", "rsp", 8); // tv_nsec
+                self.emit_mov_reg_imm64("rdx", 1000000000);
+                self.emit_imul_reg_reg("rax", "rdx"); // rax = tv_sec * 1e9
+                self.emit_add_reg_reg("rax", "rcx"); // rax += tv_nsec
+                self.emit_add_reg_imm32("rsp", 16);
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "time_sleep" => {
+                // nanosleep(&req, NULL) - seconds only
+                let secs = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("time_sleep requires seconds"))?;
+                // Allocate timespec on stack
+                self.emit_sub_reg_imm32("rsp", 16);
+                self.emit_mov_reg_reg("rdi", "rsp"); // rdi = &req
+                self.load_operand(secs, "rax", slots)?;
+                self.emit_mov_mem_reg("rsp", 0, "rax"); // tv_sec
+                self.emit_mov_reg_imm64("rax", 0);
+                self.emit_mov_mem_reg("rsp", 8, "rax"); // tv_nsec = 0
+                self.emit_mov_reg_imm64("rsi", 0); // rem = NULL
+                self.emit_mov_reg_imm64("rax", 35); // sys_nanosleep
+                self.emit_syscall();
+                self.emit_add_reg_imm32("rsp", 16);
+            }
+            "time_sleep_ns" => {
+                // nanosleep(&req, NULL) - nanoseconds
+                let nsecs = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("time_sleep_ns requires nanoseconds"))?;
+                // Allocate timespec on stack
+                self.emit_sub_reg_imm32("rsp", 16);
+                self.emit_mov_reg_reg("rdi", "rsp"); // rdi = &req
+                self.emit_mov_reg_imm64("rax", 0);
+                self.emit_mov_mem_reg("rsp", 0, "rax"); // tv_sec = 0
+                self.load_operand(nsecs, "rax", slots)?;
+                self.emit_mov_mem_reg("rsp", 8, "rax"); // tv_nsec
+                self.emit_mov_reg_imm64("rsi", 0); // rem = NULL
+                self.emit_mov_reg_imm64("rax", 35); // sys_nanosleep
+                self.emit_syscall();
+                self.emit_add_reg_imm32("rsp", 16);
+            }
+            "time_mono_now" => {
+                // clock_gettime(CLOCK_MONOTONIC, &ts)
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("time_mono_now requires destination"))?;
+                self.emit_sub_reg_imm32("rsp", 16);
+                self.emit_mov_reg_imm64("rdi", 1); // CLOCK_MONOTONIC = 1
+                self.emit_mov_reg_reg("rsi", "rsp"); // rsi = &ts
+                self.emit_mov_reg_imm64("rax", 228); // sys_clock_gettime
+                self.emit_syscall();
+                self.emit_mov_reg_mem("rax", "rsp", 0); // tv_sec
+                self.emit_add_reg_imm32("rsp", 16);
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "time_mono_now_ns" => {
+                // clock_gettime(CLOCK_MONOTONIC, &ts) -> nanoseconds
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("time_mono_now_ns requires destination"))?;
+                self.emit_sub_reg_imm32("rsp", 16);
+                self.emit_mov_reg_imm64("rdi", 1); // CLOCK_MONOTONIC = 1
+                self.emit_mov_reg_reg("rsi", "rsp"); // rsi = &ts
+                self.emit_mov_reg_imm64("rax", 228); // sys_clock_gettime
+                self.emit_syscall();
+                self.emit_mov_reg_mem("rax", "rsp", 0); // tv_sec
+                self.emit_mov_reg_mem("rcx", "rsp", 8); // tv_nsec
+                self.emit_mov_reg_imm64("rdx", 1000000000);
+                self.emit_imul_reg_reg("rax", "rdx");
+                self.emit_add_reg_reg("rax", "rcx");
+                self.emit_add_reg_imm32("rsp", 16);
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
             "arch.cpu.pause" => {
                 self.emit_bytes(&[0xf3, 0x90]);
             }
@@ -1461,6 +1572,30 @@ impl Codegen {
         self.emit_bytes(&[0x81]);
         self.emit_modrm(5, code, 0b11);
         self.emit_bytes(&(value as i32).to_le_bytes());
+    }
+
+    fn emit_add_reg_imm32(&mut self, reg: &str, value: i64) {
+        let code = reg_code(reg);
+        self.emit_rex(true, false, false, code >= 8);
+        self.emit_bytes(&[0x81]);
+        self.emit_modrm(0, code, 0b11);
+        self.emit_bytes(&(value as i32).to_le_bytes());
+    }
+
+    fn emit_sub_reg_imm64(&mut self, reg: &str, value: i64) {
+        let code = reg_code(reg);
+        self.emit_rex(true, false, false, code >= 8);
+        self.emit_bytes(&[0x81]);
+        self.emit_modrm(5, code, 0b11);
+        self.emit_bytes(&value.to_le_bytes());
+    }
+
+    fn emit_add_reg_imm64(&mut self, reg: &str, value: i64) {
+        let code = reg_code(reg);
+        self.emit_rex(true, false, false, code >= 8);
+        self.emit_bytes(&[0x81]);
+        self.emit_modrm(0, code, 0b11);
+        self.emit_bytes(&value.to_le_bytes());
     }
 
     fn emit_syscall(&mut self) {

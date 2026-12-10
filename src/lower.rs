@@ -665,6 +665,61 @@ impl NormalLowerer {
                         _ => return Err(Error::new(format!("unknown std.alloc operation `{name}`"))),
                     }
                 }
+                // std.time functions
+                if name.starts_with("std.time.") {
+                    let result = self.fresh_temp();
+                    match name.as_str() {
+                        "std.time.now" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.time.now takes no arguments"));
+                            }
+                            // Use clock_gettime syscall (CLOCK_REALTIME = 0)
+                            self.emit("time_now", Some(result.clone()), vec![]);
+                            return Ok(result);
+                        }
+                        "std.time.now_ns" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.time.now_ns takes no arguments"));
+                            }
+                            // Use clock_gettime syscall (CLOCK_REALTIME = 0)
+                            self.emit("time_now_ns", Some(result.clone()), vec![]);
+                            return Ok(result);
+                        }
+                        "std.time.sleep" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.time.sleep takes exactly one argument (seconds)"));
+                            }
+                            let secs = self.eval_expr(&args[0])?;
+                            self.emit("time_sleep", None, vec![Operand::Reg(secs)]);
+                            return Ok(result);
+                        }
+                        "std.time.sleep_ns" => {
+                            if args.len() != 1 {
+                                return Err(Error::new("std.time.sleep_ns takes exactly one argument (nanoseconds)"));
+                            }
+                            let nsecs = self.eval_expr(&args[0])?;
+                            self.emit("time_sleep_ns", None, vec![Operand::Reg(nsecs)]);
+                            return Ok(result);
+                        }
+                        "std.time.mono_now" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.time.mono_now takes no arguments"));
+                            }
+                            // Use clock_gettime syscall (CLOCK_MONOTONIC = 1)
+                            self.emit("time_mono_now", Some(result.clone()), vec![]);
+                            return Ok(result);
+                        }
+                        "std.time.mono_now_ns" => {
+                            if !args.is_empty() {
+                                return Err(Error::new("std.time.mono_now_ns takes no arguments"));
+                            }
+                            // Use clock_gettime syscall (CLOCK_MONOTONIC = 1)
+                            self.emit("time_mono_now_ns", Some(result.clone()), vec![]);
+                            return Ok(result);
+                        }
+                        _ => return Err(Error::new(format!("unknown std.time operation `{name}`"))),
+                    }
+                }
 
                 let mut operands = Vec::new();
                 operands.push(Operand::Symbol(name.clone()));
