@@ -763,6 +763,231 @@ impl Codegen {
                 let offset = self.slot_offset(slots[&dest]);
                 self.emit_mov_mem_reg("rbp", offset, "rax");
             }
+            "alloc_mmap" => {
+                // mmap(addr, len, prot, flags, fd, off) -> ptr
+                // rdi=addr, rsi=len, rdx=prot, r10=flags, r8=fd, r9=off
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("alloc_mmap requires destination"))?;
+                let addr = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("alloc_mmap requires addr"))?;
+                let len = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("alloc_mmap requires len"))?;
+                let prot = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("alloc_mmap requires prot"))?;
+                let flags = inst
+                    .operands
+                    .get(3)
+                    .ok_or_else(|| Error::new("alloc_mmap requires flags"))?;
+                let fd = inst
+                    .operands
+                    .get(4)
+                    .ok_or_else(|| Error::new("alloc_mmap requires fd"))?;
+                let off = inst
+                    .operands
+                    .get(5)
+                    .ok_or_else(|| Error::new("alloc_mmap requires off"))?;
+                self.load_operand(addr, "rdi", slots)?;
+                self.load_operand(len, "rsi", slots)?;
+                self.load_operand(prot, "rdx", slots)?;
+                self.load_operand(flags, "r10", slots)?;
+                self.load_operand(fd, "r8", slots)?;
+                self.load_operand(off, "r9", slots)?;
+                self.emit_mov_reg_imm64("rax", 9); // sys_mmap
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "alloc_munmap" => {
+                // munmap(addr, len) -> int
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("alloc_munmap requires destination"))?;
+                let addr = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("alloc_munmap requires addr"))?;
+                let len = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("alloc_munmap requires len"))?;
+                self.load_operand(addr, "rdi", slots)?;
+                self.load_operand(len, "rsi", slots)?;
+                self.emit_mov_reg_imm64("rax", 11); // sys_munmap
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "alloc_mremap" => {
+                // mremap(old_addr, old_size, new_size, flags, new_addr) -> ptr
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("alloc_mremap requires destination"))?;
+                let old_addr = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("alloc_mremap requires old_addr"))?;
+                let old_size = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("alloc_mremap requires old_size"))?;
+                let new_size = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("alloc_mremap requires new_size"))?;
+                let flags = inst
+                    .operands
+                    .get(3)
+                    .ok_or_else(|| Error::new("alloc_mremap requires flags"))?;
+                let new_addr = inst
+                    .operands
+                    .get(4)
+                    .ok_or_else(|| Error::new("alloc_mremap requires new_addr"))?;
+                self.load_operand(old_addr, "rdi", slots)?;
+                self.load_operand(old_size, "rsi", slots)?;
+                self.load_operand(new_size, "rdx", slots)?;
+                self.load_operand(flags, "r10", slots)?;
+                self.load_operand(new_addr, "r8", slots)?;
+                self.emit_mov_reg_imm64("rax", 25); // sys_mremap
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "alloc_alloc" => {
+                // alloc(size, align) -> ptr
+                // Use mmap with MAP_ANONYMOUS | MAP_PRIVATE, fd=-1, off=0
+                // rdi=addr (0), rsi=len (aligned), rdx=prot (3), r10=flags (0x22), r8=fd (-1), r9=off (0)
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("alloc_alloc requires destination"))?;
+                let size = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("alloc_alloc requires size"))?;
+                let align = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("alloc_alloc requires align"))?;
+                self.load_operand(size, "rsi", slots)?; // len in rsi
+                // Align size up to alignment
+                self.load_operand(align, "rcx", slots)?;
+                self.emit_bytes(&[0x48, 0x89, 0xf0]); // mov rax, rsi (size)
+                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx
+                self.emit_bytes(&[0x48, 0x83, 0xc1, 0x01]); // inc rcx (align - 1)
+                self.emit_bytes(&[0x48, 0x21, 0xc8]); // and rax, rcx
+                self.emit_bytes(&[0x48, 0x01, 0xf0]); // add rax, rsi (size + align - 1)
+                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx
+                self.emit_bytes(&[0x48, 0x21, 0xc8]); // and rax, rcx (aligned size)
+                self.emit_bytes(&[0x48, 0x89, 0xc6]); // mov rsi, rax (aligned size)
+                self.emit_mov_reg_imm64("rdi", 0); // addr = 0
+                self.emit_mov_reg_imm64("rdx", 3); // prot = PROT_READ | PROT_WRITE
+                self.emit_mov_reg_imm64("r10", 0x22); // flags = MAP_ANONYMOUS | MAP_PRIVATE
+                self.emit_mov_reg_imm64("r8", -1); // fd = -1
+                self.emit_mov_reg_imm64("r9", 0); // off = 0
+                self.emit_mov_reg_imm64("rax", 9); // sys_mmap
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "alloc_dealloc" => {
+                // dealloc(ptr, size, align) -> void
+                // Use munmap
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("alloc_dealloc requires destination"))?;
+                let ptr = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("alloc_dealloc requires ptr"))?;
+                let size = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("alloc_dealloc requires size"))?;
+                let align = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("alloc_dealloc requires align"))?;
+                self.load_operand(ptr, "rdi", slots)?;
+                self.load_operand(size, "rsi", slots)?;
+                self.load_operand(align, "rcx", slots)?;
+                // Align size up to alignment (same as alloc)
+                self.emit_bytes(&[0x48, 0x89, 0xf0]); // mov rax, rsi
+                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx
+                self.emit_bytes(&[0x48, 0x83, 0xc1, 0x01]); // inc rcx
+                self.emit_bytes(&[0x48, 0x21, 0xc8]); // and rax, rcx
+                self.emit_bytes(&[0x48, 0x01, 0xf0]); // add rax, rsi
+                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx
+                self.emit_bytes(&[0x48, 0x21, 0xc8]); // and rax, rcx
+                self.emit_bytes(&[0x48, 0x89, 0xc6]); // mov rsi, rax
+                self.emit_mov_reg_imm64("rax", 11); // sys_munmap
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
+            "alloc_realloc" => {
+                // realloc(ptr, old_size, new_size, align) -> ptr
+                // Use mremap with MREMAP_MAYMOVE
+                let dest = inst
+                    .dest
+                    .clone()
+                    .ok_or_else(|| Error::new("alloc_realloc requires destination"))?;
+                let ptr = inst
+                    .operands
+                    .first()
+                    .ok_or_else(|| Error::new("alloc_realloc requires ptr"))?;
+                let old_size = inst
+                    .operands
+                    .get(1)
+                    .ok_or_else(|| Error::new("alloc_realloc requires old_size"))?;
+                let new_size = inst
+                    .operands
+                    .get(2)
+                    .ok_or_else(|| Error::new("alloc_realloc requires new_size"))?;
+                let align = inst
+                    .operands
+                    .get(3)
+                    .ok_or_else(|| Error::new("alloc_realloc requires align"))?;
+                self.load_operand(ptr, "rdi", slots)?;
+                self.load_operand(old_size, "rsi", slots)?;
+                // Align old_size
+                self.load_operand(align, "rcx", slots)?;
+                self.emit_bytes(&[0x48, 0x89, 0xf0]); // mov rax, rsi
+                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx
+                self.emit_bytes(&[0x48, 0x83, 0xc1, 0x01]); // inc rcx
+                self.emit_bytes(&[0x48, 0x21, 0xc8]); // and rax, rcx
+                self.emit_bytes(&[0x48, 0x01, 0xf0]); // add rax, rsi
+                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx
+                self.emit_bytes(&[0x48, 0x21, 0xc8]); // and rax, rcx
+                self.emit_bytes(&[0x48, 0x89, 0xc6]); // mov rsi, rax (aligned old_size)
+                self.load_operand(new_size, "rdx", slots)?;
+                // Align new_size
+                self.load_operand(align, "rcx", slots)?;
+                self.emit_bytes(&[0x48, 0x89, 0xd0]); // mov rax, rdx
+                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx
+                self.emit_bytes(&[0x48, 0x83, 0xc1, 0x01]); // inc rcx
+                self.emit_bytes(&[0x48, 0x21, 0xc8]); // and rax, rcx
+                self.emit_bytes(&[0x48, 0x01, 0xd0]); // add rax, rdx
+                self.emit_bytes(&[0x48, 0xf7, 0xd1]); // not rcx
+                self.emit_bytes(&[0x48, 0x21, 0xc8]); // and rax, rcx
+                self.emit_bytes(&[0x48, 0x89, 0xc2]); // mov rdx, rax (aligned new_size)
+                self.emit_mov_reg_imm64("r10", 2); // flags = MREMAP_MAYMOVE
+                self.emit_mov_reg_imm64("r8", 0); // new_addr = 0
+                self.emit_mov_reg_imm64("rax", 25); // sys_mremap
+                self.emit_syscall();
+                let offset = self.slot_offset(slots[&dest]);
+                self.emit_mov_mem_reg("rbp", offset, "rax");
+            }
             "arch.cpu.pause" => {
                 self.emit_bytes(&[0xf3, 0x90]);
             }

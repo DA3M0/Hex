@@ -34,6 +34,13 @@ pub fn check(program: &Program) -> Result<(), Error> {
     function_arities.insert("std.fs.write".to_string(), 2);
     function_arities.insert("std.fs.close".to_string(), 1);
     function_arities.insert("std.fs.seek".to_string(), 3);
+    // Built-in std.alloc functions
+    function_arities.insert("std.alloc.mmap".to_string(), 6);
+    function_arities.insert("std.alloc.munmap".to_string(), 2);
+    function_arities.insert("std.alloc.mremap".to_string(), 5);
+    function_arities.insert("std.alloc.alloc".to_string(), 2); // size, align
+    function_arities.insert("std.alloc.dealloc".to_string(), 3); // ptr, size, align
+    function_arities.insert("std.alloc.realloc".to_string(), 4); // ptr, old_size, new_size, align
 
     for global in &program.globals {
         if !global_names.insert(global.name.clone()) {
@@ -407,6 +414,44 @@ impl<'a> FunctionChecker<'a> {
                             }
                         }
                         _ => return Err(Error::new(format!("unknown std.fs operation `{name}`"))),
+                    }
+                    return Ok(());
+                }
+
+                // std.alloc functions
+                if name.starts_with("std.alloc.") {
+                    match name.as_str() {
+                        "std.alloc.mmap" => {
+                            if args.len() != 6 {
+                                return Err(Error::new("std.alloc.mmap takes exactly 6 arguments (addr, len, prot, flags, fd, off)"));
+                            }
+                        }
+                        "std.alloc.munmap" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.alloc.munmap takes exactly 2 arguments (addr, len)"));
+                            }
+                        }
+                        "std.alloc.mremap" => {
+                            if args.len() != 5 {
+                                return Err(Error::new("std.alloc.mremap takes exactly 5 arguments (old_addr, old_size, new_size, flags, new_addr)"));
+                            }
+                        }
+                        "std.alloc.alloc" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.alloc.alloc takes exactly 2 arguments (size, align)"));
+                            }
+                        }
+                        "std.alloc.dealloc" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.alloc.dealloc takes exactly 3 arguments (ptr, size, align)"));
+                            }
+                        }
+                        "std.alloc.realloc" => {
+                            if args.len() != 4 {
+                                return Err(Error::new("std.alloc.realloc takes exactly 4 arguments (ptr, old_size, new_size, align)"));
+                            }
+                        }
+                        _ => return Err(Error::new(format!("unknown std.alloc operation `{name}`"))),
                     }
                     return Ok(());
                 }
@@ -791,6 +836,54 @@ impl<'a> FunctionChecker<'a> {
                             }))
                         }
                         _ => Err(Error::new(format!("unknown std.fs operation `{name}`"))),
+                    };
+                }
+                // std.alloc functions
+                if name.starts_with("std.alloc.") {
+                    return match name.as_str() {
+                        "std.alloc.mmap" => {
+                            if args.len() != 6 {
+                                return Err(Error::new("std.alloc.mmap takes exactly 6 arguments (addr, len, prot, flags, fd, off)"));
+                            }
+                            // Returns pointer (u64)
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.alloc.munmap" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.alloc.munmap takes exactly 2 arguments (addr, len)"));
+                            }
+                            // Returns int (0 on success)
+                            Ok(Type::new(TypeKind::Int { signed: true, bits: 32 }))
+                        }
+                        "std.alloc.mremap" => {
+                            if args.len() != 5 {
+                                return Err(Error::new("std.alloc.mremap takes exactly 5 arguments (old_addr, old_size, new_size, flags, new_addr)"));
+                            }
+                            // Returns pointer (u64)
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.alloc.alloc" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.alloc.alloc takes exactly 2 arguments (size, align)"));
+                            }
+                            // Returns pointer (u64)
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        "std.alloc.dealloc" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.alloc.dealloc takes exactly 3 arguments (ptr, size, align)"));
+                            }
+                            // Returns void
+                            Ok(Type::new(TypeKind::Void))
+                        }
+                        "std.alloc.realloc" => {
+                            if args.len() != 4 {
+                                return Err(Error::new("std.alloc.realloc takes exactly 4 arguments (ptr, old_size, new_size, align)"));
+                            }
+                            // Returns pointer (u64)
+                            Ok(Type::new(TypeKind::Int { signed: false, bits: 64 }))
+                        }
+                        _ => Err(Error::new(format!("unknown std.alloc operation `{name}`"))),
                     };
                 }
                 if let Some(arity) = self.functions.get(name) {

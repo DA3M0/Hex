@@ -582,6 +582,89 @@ impl NormalLowerer {
                         _ => return Err(Error::new(format!("unknown std.fs operation `{name}`"))),
                     }
                 }
+                // std.alloc functions
+                if name.starts_with("std.alloc.") {
+                    let result = self.fresh_temp();
+                    match name.as_str() {
+                        "std.alloc.mmap" => {
+                            if args.len() != 6 {
+                                return Err(Error::new("std.alloc.mmap takes exactly 6 arguments (addr, len, prot, flags, fd, off)"));
+                            }
+                            let addr = self.eval_expr(&args[0])?;
+                            let len = self.eval_expr(&args[1])?;
+                            let prot = self.eval_expr(&args[2])?;
+                            let flags = self.eval_expr(&args[3])?;
+                            let fd = self.eval_expr(&args[4])?;
+                            let off = self.eval_expr(&args[5])?;
+                            self.emit("alloc_mmap", Some(result.clone()), vec![
+                                Operand::Reg(addr), Operand::Reg(len), Operand::Reg(prot),
+                                Operand::Reg(flags), Operand::Reg(fd), Operand::Reg(off)
+                            ]);
+                            return Ok(result);
+                        }
+                        "std.alloc.munmap" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.alloc.munmap takes exactly 2 arguments (addr, len)"));
+                            }
+                            let addr = self.eval_expr(&args[0])?;
+                            let len = self.eval_expr(&args[1])?;
+                            self.emit("alloc_munmap", Some(result.clone()), vec![Operand::Reg(addr), Operand::Reg(len)]);
+                            return Ok(result);
+                        }
+                        "std.alloc.mremap" => {
+                            if args.len() != 5 {
+                                return Err(Error::new("std.alloc.mremap takes exactly 5 arguments (old_addr, old_size, new_size, flags, new_addr)"));
+                            }
+                            let old_addr = self.eval_expr(&args[0])?;
+                            let old_size = self.eval_expr(&args[1])?;
+                            let new_size = self.eval_expr(&args[2])?;
+                            let flags = self.eval_expr(&args[3])?;
+                            let new_addr = self.eval_expr(&args[4])?;
+                            self.emit("alloc_mremap", Some(result.clone()), vec![
+                                Operand::Reg(old_addr), Operand::Reg(old_size), Operand::Reg(new_size),
+                                Operand::Reg(flags), Operand::Reg(new_addr)
+                            ]);
+                            return Ok(result);
+                        }
+                        "std.alloc.alloc" => {
+                            if args.len() != 2 {
+                                return Err(Error::new("std.alloc.alloc takes exactly 2 arguments (size, align)"));
+                            }
+                            let size = self.eval_expr(&args[0])?;
+                            let align = self.eval_expr(&args[1])?;
+                            // Use mmap with MAP_ANONYMOUS | MAP_PRIVATE, fd=-1, off=0
+                            // prot = PROT_READ | PROT_WRITE = 3
+                            // flags = MAP_ANONYMOUS | MAP_PRIVATE = 0x22
+                            // fd = -1, off = 0
+                            // We'll emit a special alloc op that uses mmap internally
+                            self.emit("alloc_alloc", Some(result.clone()), vec![Operand::Reg(size), Operand::Reg(align)]);
+                            return Ok(result);
+                        }
+                        "std.alloc.dealloc" => {
+                            if args.len() != 3 {
+                                return Err(Error::new("std.alloc.dealloc takes exactly 3 arguments (ptr, size, align)"));
+                            }
+                            let ptr = self.eval_expr(&args[0])?;
+                            let size = self.eval_expr(&args[1])?;
+                            let align = self.eval_expr(&args[2])?;
+                            self.emit("alloc_dealloc", Some(result.clone()), vec![Operand::Reg(ptr), Operand::Reg(size), Operand::Reg(align)]);
+                            return Ok(result);
+                        }
+                        "std.alloc.realloc" => {
+                            if args.len() != 4 {
+                                return Err(Error::new("std.alloc.realloc takes exactly 4 arguments (ptr, old_size, new_size, align)"));
+                            }
+                            let ptr = self.eval_expr(&args[0])?;
+                            let old_size = self.eval_expr(&args[1])?;
+                            let new_size = self.eval_expr(&args[2])?;
+                            let align = self.eval_expr(&args[3])?;
+                            // Use mremap
+                            self.emit("alloc_realloc", Some(result.clone()), vec![Operand::Reg(ptr), Operand::Reg(old_size), Operand::Reg(new_size), Operand::Reg(align)]);
+                            return Ok(result);
+                        }
+                        _ => return Err(Error::new(format!("unknown std.alloc operation `{name}`"))),
+                    }
+                }
 
                 let mut operands = Vec::new();
                 operands.push(Operand::Symbol(name.clone()));

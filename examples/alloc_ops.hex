@@ -1,0 +1,24 @@
+module alloc_ops
+target x86_64
+
+entry func @main() -> i32 {
+    // Basic alloc/dealloc
+    let ptr1: u64 = std.alloc.alloc(4096, 4096)
+    std.alloc.dealloc(ptr1, 4096, 4096)
+
+    // Realloc test
+    let ptr2: u64 = std.alloc.alloc(4096, 4096)
+    let ptr3: u64 = std.alloc.realloc(ptr2, 4096, 8192, 4096)
+    std.alloc.dealloc(ptr3, 8192, 4096)
+
+    // Direct mmap/munmap
+    let ptr4: u64 = std.alloc.mmap(0, 4096, 3, 0x22, -1, 0)
+    std.alloc.munmap(ptr4, 4096)
+
+    // mremap test
+    let ptr5: u64 = std.alloc.mmap(0, 4096, 3, 0x22, -1, 0)
+    let ptr6: u64 = std.alloc.mremap(ptr5, 4096, 8192, 2, 0)
+    std.alloc.munmap(ptr6, 8192)
+
+    return 0
+}

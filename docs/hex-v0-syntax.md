@@ -286,6 +286,26 @@ V0 中 `string` 按 16 字节视图表示：指针 + 长度。字符串字面量
 - `seek` 的 whence 值（SEEK_SET=0, SEEK_CUR=1, SEEK_END=2）直接传给内核。
 - 错误类型均为 `string`，V0 不区分错误码；后续可改为 `std.errno` 等专用类型。
 
+### 3.6 V0 已实现的 std.alloc 子集
+
+已实现：
+
+- `std.alloc.alloc(size: u64, align: u64) -> u64`：分配内存，返回指针。使用 `mmap(MAP_ANONYMOUS|MAP_PRIVATE)`，大小按对齐向上取整。失败时返回 0（V0 不抛出异常，后续改为 `Result`）。
+- `std.alloc.dealloc(ptr: u64, size: u64, align: u64) -> void`：释放内存，使用 `munmap`。调用者需传入原始大小和对齐，内部会重新对齐。
+- `std.alloc.realloc(ptr: u64, old_size: u64, new_size: u64, align: u64) -> u64`：调整内存大小，使用 `mremap(MREMAP_MAYMOVE)`。可能移动内存块，返回新指针。
+- `std.alloc.mmap(addr: u64, len: u64, prot: u64, flags: u64, fd: i64, off: u64) -> u64`：直接调用 `mmap`，返回映射地址。
+- `std.alloc.munmap(addr: u64, len: u64) -> i32`：直接调用 `munmap`，返回 0 表示成功。
+- `std.alloc.mremap(old_addr: u64, old_size: u64, new_size: u64, flags: u64, new_addr: u64) -> u64`：直接调用 `mremap`，返回新地址。
+
+当前限制与计划：
+
+- 所有分配函数当前返回裸指针/错误码，不使用 `Result`；V0 依赖调用者检查返回值（0 表示失败）。后续版本将改为 `Result[T, std.errno]`。
+- `alloc`/`dealloc`/`realloc` 内部自动按 `align` 向上取整大小，调用者无需手动对齐。
+- `realloc` 使用 `MREMAP_MAYMOVE`，内存块可能移动，旧指针失效。
+- 无线程安全保证；多线程分配需配合 `std.sync` 实现。
+- 无内存池/arena 机制；大对象直接 mmap，小对象后续由 `std.buf` 或 `std.alloc` 的池化层处理。
+- `mmap`/`munmap`/`mremap` 暴露底层参数，供高级用法（如文件映射、共享内存、huge pages）。
+
 ## 4. 词法规则
 
 ### 4.1 标识符与符号
