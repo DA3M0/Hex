@@ -1,0 +1,83 @@
+// Hex V0 minimal std showcase.
+// Exercises every std module available in V0. Exit code 0 = all good.
+
+module std_showcase
+target x86_64
+
+entry func @main() -> i32 {
+    // ----- string -----
+    io.println("== string ==")
+    let s: string = "hex std"
+    let n: u64 = string.len(s)
+    let b: u8 = string.byte_at(s, 0)
+    let mid: string = string.slice(s, 0, 3)
+    let joined: string = string.concat("hex", " std")
+    let same: bool = string.eq(joined, s)
+    // print n and results via exit codes below
+
+    // ----- alloc -----
+    io.println("== alloc ==")
+    let buf: u64 = std.alloc.alloc(4096, 4096)
+    let grown: u64 = std.alloc.realloc(buf, 4096, 8192, 4096)
+    std.alloc.dealloc(grown, 8192, 4096)
+
+    // ----- time -----
+    io.println("== time ==")
+    let t1: u64 = std.time.mono_now_ns()
+    std.time.sleep_ns(1000000)
+    let t2: u64 = std.time.mono_now_ns()
+    let elapsed: bool = t2 > t1
+
+    // ----- sync -----
+    io.println("== sync ==")
+    let m: u64 = std.sync.mutex_new()
+    std.sync.mutex_lock(m)
+    std.sync.mutex_unlock(m)
+    let cell: u64 = std.alloc.alloc(8, 8)
+    std.sync.atomic_store(cell, 42, 0)
+    let old: u64 = std.sync.atomic_fetch_add(cell, 8, 0)
+    let cur: u64 = std.sync.atomic_load(cell, 0)
+    std.alloc.dealloc(cell, 8, 8)
+
+    // ----- process -----
+    io.println("== process ==")
+    let argc: u64 = std.process.argc()
+
+    // ----- net -----
+    io.println("== net ==")
+    let sock: u64 = std.net.socket(2, 1, 0)
+    std.net.close(sock)
+
+    // ----- fs -----
+    io.println("== fs ==")
+    let fd: Result[u64, string] = std.fs.open("/nonexistent", 0)
+
+    // Verdict via exit code:
+    // 0 = everything OK, non-zero identifies the failing stage.
+    if !(n == 7) {
+        return 1
+    }
+    if !(b == 104) {
+        return 2
+    }
+    if !same {
+        return 3
+    }
+    if !elapsed {
+        return 4
+    }
+    if !(old == 42) {
+        return 5
+    }
+    if !(cur == 50) {
+        return 6
+    }
+    if !(argc >= 1) {
+        return 7
+    }
+    if !(sock != 0) {
+        return 8
+    }
+    io.println("all stages passed")
+    return 0
+}

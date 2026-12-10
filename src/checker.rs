@@ -972,6 +972,13 @@ impl<'a> FunctionChecker<'a> {
             Expr::Binary { op, lhs, rhs } => {
                 let lhs_ty = self.infer_expr_type(lhs)?;
                 let rhs_ty = self.infer_expr_type(rhs)?;
+                // Comparisons and logical operators always produce bool.
+                if matches!(
+                    op.as_str(),
+                    "==" | "!=" | "<" | "<=" | ">" | ">=" | "and" | "or"
+                ) {
+                    return Ok(Type::new(TypeKind::Bool));
+                }
                 Ok(self.common_type(&lhs_ty, &rhs_ty).unwrap_or(lhs_ty))
             }
             Expr::Call { name, args, explicit_symbol } => {

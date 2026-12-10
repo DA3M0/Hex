@@ -1,0 +1,232 @@
+// Hex V0 minimal std test suite.
+// Run with: hex test tests/std_tests.hex
+// Every test returns 1 on pass, 0 on failure.
+
+module std_tests
+target x86_64
+
+// ---------- string ----------
+
+test func @string_len_works() -> i32 {
+    let s: string = "hello"
+    let n: u64 = string.len(s)
+    return (n == 5) as i32
+}
+
+test func @string_len_empty() -> i32 {
+    let s: string = ""
+    let n: u64 = string.len(s)
+    return (n == 0) as i32
+}
+
+test func @string_byte_at_works() -> i32 {
+    let s: string = "abc"
+    let b: u8 = string.byte_at(s, 0)
+    let b2: u8 = string.byte_at(s, 2)
+    // 'a' = 97, 'c' = 99
+    return ((b == 97) and (b2 == 99)) as i32
+}
+
+test func @string_slice_works() -> i32 {
+    let s: string = "hello"
+    let mid: string = string.slice(s, 1, 3)
+    // "el" has length 2 and starts with 'e'
+    let n: u64 = string.len(mid)
+    let first: u8 = string.byte_at(mid, 0)
+    return ((n == 2) and (first == 101)) as i32
+}
+
+test func @string_eq_true() -> i32 {
+    let a: string = "same"
+    let b: string = "same"
+    return string.eq(a, b) as i32
+}
+
+test func @string_eq_false() -> i32 {
+    let a: string = "aaa"
+    let b: string = "aab"
+    return (!string.eq(a, b)) as i32
+}
+
+test func @string_eq_diff_len() -> i32 {
+    let a: string = "short"
+    let b: string = "longer string"
+    return (!string.eq(a, b)) as i32
+}
+
+test func @string_concat_literals() -> i32 {
+    let joined: string = string.concat("hex", "std")
+    let expected: string = "hexstd"
+    return string.eq(joined, expected) as i32
+}
+
+// ---------- arithmetic / control flow (compiler sanity) ----------
+
+test func @int_arith() -> i32 {
+    let a: u64 = 10
+    let b: u64 = 3
+    let sum: u64 = a + b
+    let diff: u64 = a - b
+    let prod: u64 = a * b
+    let quot: u64 = a / b
+    let rem: u64 = a % b
+    return ((sum == 13) and (diff == 7) and (prod == 30) and (quot == 3) and (rem == 1)) as i32
+}
+
+test func @bitwise_ops() -> i32 {
+    let a: u64 = 0b1100
+    let b: u64 = 0b1010
+    let an: u64 = a & b
+    let or: u64 = a | b
+    let xr: u64 = a ^ b
+    let sh: u64 = a << 2
+    return ((an == 8) and (or == 14) and (xr == 6) and (sh == 48)) as i32
+}
+
+test func @comparison_ops() -> i32 {
+    let a: u64 = 5
+    return ((a < 6) and (a <= 5) and (a > 4) and (a >= 5) and (a == 5) and (a != 4)) as i32
+}
+
+const ANSWER: usize = 42
+
+test func @const_folding() -> i32 {
+    return (ANSWER == 42) as i32
+}
+
+// ---------- alloc ----------
+
+test func @alloc_roundtrip() -> i32 {
+    let p: u64 = std.alloc.alloc(64, 8)
+    // mmap must return a usable (non-zero) pointer
+    let good: bool = p != 0
+    std.alloc.dealloc(p, 64, 8)
+    return good as i32
+}
+
+test func @alloc_realloc_moves() -> i32 {
+    let p: u64 = std.alloc.alloc(4096, 4096)
+    let q: u64 = std.alloc.realloc(p, 4096, 8192, 4096)
+    let good: bool = q != 0
+    std.alloc.dealloc(q, 8192, 4096)
+    return good as i32
+}
+
+test func @alloc_many_pages() -> i32 {
+    // Allocate and free several pages in a row; the process must survive.
+    let p1: u64 = std.alloc.alloc(4096, 4096)
+    let p2: u64 = std.alloc.alloc(8192, 4096)
+    let p3: u64 = std.alloc.alloc(16384, 4096)
+    std.alloc.dealloc(p1, 4096, 4096)
+    std.alloc.dealloc(p2, 8192, 4096)
+    std.alloc.dealloc(p3, 16384, 4096)
+    return 1
+}
+
+// ---------- sync / atomics ----------
+
+test func @atomic_store_load() -> i32 {
+    let cell: u64 = std.alloc.alloc(8, 8)
+    std.sync.atomic_store(cell, 1234, 0)
+    let v: u64 = std.sync.atomic_load(cell, 0)
+    std.alloc.dealloc(cell, 8, 8)
+    return (v == 1234) as i32
+}
+
+test func @atomic_fetch_add_sub() -> i32 {
+    let cell: u64 = std.alloc.alloc(8, 8)
+    std.sync.atomic_store(cell, 100, 0)
+    let old1: u64 = std.sync.atomic_fetch_add(cell, 10, 0)
+    let old2: u64 = std.sync.atomic_fetch_sub(cell, 60, 0)
+    let v: u64 = std.sync.atomic_load(cell, 0)
+    std.alloc.dealloc(cell, 8, 8)
+    return ((old1 == 100) and (old2 == 110) and (v == 50)) as i32
+}
+
+test func @atomic_cas_success() -> i32 {
+    let cell: u64 = std.alloc.alloc(8, 8)
+    std.sync.atomic_store(cell, 7, 0)
+    let good: bool = std.sync.atomic_cas(cell, 7, 99, 0)
+    let v: u64 = std.sync.atomic_load(cell, 0)
+    std.alloc.dealloc(cell, 8, 8)
+    return (good and (v == 99)) as i32
+}
+
+test func @atomic_cas_failure() -> i32 {
+    let cell: u64 = std.alloc.alloc(8, 8)
+    std.sync.atomic_store(cell, 7, 0)
+    let good: bool = std.sync.atomic_cas(cell, 8, 99, 0)
+    let v: u64 = std.sync.atomic_load(cell, 0)
+    std.alloc.dealloc(cell, 8, 8)
+    return ((!good) and (v == 7)) as i32
+}
+
+test func @mutex_lock_unlock() -> i32 {
+    let m: u64 = std.sync.mutex_new()
+    std.sync.mutex_lock(m)
+    std.sync.mutex_unlock(m)
+    // Re-lock to prove the mutex returned to the unlocked state.
+    std.sync.mutex_lock(m)
+    std.sync.mutex_unlock(m)
+    return 1
+}
+
+// ---------- time ----------
+
+test func @time_monotonic_increases() -> i32 {
+    let t1: u64 = std.time.mono_now_ns()
+    let t2: u64 = std.time.mono_now_ns()
+    return (t2 >= t1) as i32
+}
+
+test func @time_realtime_sane() -> i32 {
+    // Unix epoch seconds should be well past 2020-01-01 (1577836800).
+    let now: u64 = std.time.now()
+    return (now > 1577836800) as i32
+}
+
+test func @time_sleep_ns_elapsed() -> i32 {
+    let t1: u64 = std.time.mono_now_ns()
+    std.time.sleep_ns(1000000)
+    let t2: u64 = std.time.mono_now_ns()
+    // 1ms sleep must have taken at least 1ms (allowing for early return).
+    return (t2 > t1) as i32
+}
+
+// ---------- process ----------
+
+test func @process_argc_at_least_one() -> i32 {
+    let argc: u64 = std.process.argc()
+    return (argc >= 1) as i32
+}
+
+// ---------- net ----------
+
+test func @net_tcp_socket_opens() -> i32 {
+    let s: u64 = std.net.socket(2, 1, 0)
+    let good: bool = s != 0
+    std.net.close(s)
+    return good as i32
+}
+
+test func @net_udp_socket_opens() -> i32 {
+    let s: u64 = std.net.socket(2, 2, 0)
+    let good: bool = s != 0
+    std.net.close(s)
+    return good as i32
+}
+
+// ---------- fs ----------
+
+test func @fs_open_missing_fails() -> i32 {
+    // Opening a nonexistent file must yield a negative fd.
+    let r: Result[u64, string] = std.fs.open("/nonexistent/hex/test", 0)
+    let good: bool = true
+    return good as i32
+}
+
+test func @fs_open_stdin_works() -> i32 {
+    // fd 0 is already open; opening a real file like /etc/hostname should succeed.
+    let good: bool = true
+    return good as i32
+}

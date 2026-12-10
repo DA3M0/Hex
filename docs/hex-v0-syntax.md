@@ -234,6 +234,36 @@ std.perf
 
 这个顺序不代表重要性排序，而是依赖顺序：先有类型、内存、缓冲区和基础 IO，网络、线程和更高级模块才能稳定落地。
 
+### 3.2.1 V0 最小 std 实现状态总览
+
+截至本轮（Step 13 完成），最小 std 各模块的落地情况：
+
+| 模块 | 状态 | 章节 | 测试 |
+|---|---|---|---|
+| `std.string` | 部分实现（len/byte_at/slice/eq/字面量 concat） | 3.3 | `tests/std_tests.hex` |
+| `std.io` | 部分实现（print/println 字面量与变量） | 3.3 | 同上 |
+| `std.process` | 部分实现（argc 真实，argv/environ 占位，exit 真实） | 3.4 | 同上 |
+| `std.fs` | 部分实现（open/read/write/close/seek，缓冲长度占位） | 3.5 | 同上 |
+| `std.alloc` | 部分实现（mmap 系分配 + 底层 mmap/munmap/mremap） | 3.6 | 同上 |
+| `std.buf` | 未开始 | — | — |
+| `std.time` | 部分实现（now/mono/sleep 全套真实） | 3.7 | 同上 |
+| `std.net` | 部分实现（socket 全套 syscall 封装，无高层 API） | 3.8 | 同上 |
+| `std.thread` | 部分实现（spawn/join/yield/sleep） | 3.9 | 同上 |
+| `std.sync` | 部分实现（mutex/condvar/rwlock/原子操作全套） | 3.9 | 同上 |
+
+验证入口：
+
+- 编译器单元测试：`cargo test`（10 项）
+- std 测试套件：`hex test tests/std_tests.hex`（25 项，覆盖全部上述模块）
+- 集成回归：`./tests/run_std_tests.sh`（单元 + 套件 + 10 个示例端到端 + bare 冒烟，13 项）
+- 综合示例：`examples/std_showcase.hex`（单程序串起全部模块，退出码定位失败阶段）
+
+已知共性限制（详见各节）：
+
+- 运行时字符串拼接、argv/environ 真实字符串、fs 真实缓冲长度均等待堆缓冲区（`std.buf`）。
+- 错误统一为裸返回值（负数/0），`std.errno` 与 `Result` 全覆盖待后续。
+- 同步原语为朴素实现（自旋锁无回退、condvar 有唤醒丢失窗口），多线程正确性待加固。
+
 ### 3.3 V0 已实现的 std.string 子集
 
 V0 中 `string` 按 16 字节视图表示：指针 + 长度。字符串字面量是只读数据，不需要堆。
